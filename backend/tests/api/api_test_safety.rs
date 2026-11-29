@@ -1,11 +1,13 @@
-use crate::common::constants::{TEST_CA_NAME, TEST_PASSWORD, TEST_USER_EMAIL};
+use crate::common::constants::{TEST_CA_NAME, TEST_PASSWORD, TEST_SERVER_CERT_NAME, TEST_USER_EMAIL};
 use crate::common::test_client::VaulTLSClient;
 use anyhow::Result;
 use const_format::concatcp;
 use rocket::http::{ContentType, Cookie, Status};
 use serde_json::Value;
-use vaultls::data::api::{CreateCARequest, CreateUserRequest, LoginRequest};
-use vaultls::data::enums::{CAType, TimespanUnit, UserRole};
+use vaultls::data::api::{CreateCARequest, CreateUserCertificateRequest, CreateUserRequest, LoginRequest};
+use vaultls::data::enums::{CAType, CertificateType, TimespanUnit, UserRole};
+use x509_parser::asn1_rs::FromDer;
+use x509_parser::prelude::X509Certificate;
 
 #[tokio::test]
 async fn test_invalid_authentication() -> Result<()> {
@@ -315,6 +317,44 @@ async fn password_disabled_login() -> Result<()> {
         .body(serde_json::to_string(&login_data)?);
     let response = request.dispatch().await;
     assert_ne!(response.status(), Status::Ok);
+
+    Ok(())
+}
+#[tokio::test]
+async fn test_server_cert_san_validation() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    let create = |san_names: &[&str]| {
+        let cert_req = CreateUserCertificateRequest {
+            cert_name: TEST_SERVER_CERT_NAME.into(),
+            validity_duration: Some(1),
+            validity_unit: Some(TimespanUnit::Year),
+            user_id: 1,
+            notify_user: None,
+            system_generated_password: false,
+            cert_password: Some(TEST_PASSWORD.to_string()),
+            cert_type: Some(CertificateType::TLSServer),
+            usage_limit: Some(san_names.iter().map(|s| s.to_string()).collect()),
+            renew_method: None,
+            ca_id: None,
+        };
+        client.post("/certificates")
+            .header(ContentType::JSON)
+            .body(serde_json::to_string(&cert_req).unwrap())
+    };
+
+    for invalid in ["[::1]", "192.168.001.001", "10.0.0.0/24", "*", "a b", "müller.lan"] {
+        let response = create(&["valid.home.lan", invalid]).dispatch().await;
+        assert_eq!(response.status(), Status::BadRequest, "{invalid} must be rejected");
+    }
+    assert!(client.get_certificates().await?.is_empty());
+
+    let response = create(&[" 192.168.1.1 ", "", "  ", "*.home.lan"]).dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+    let cert_der = client.download_cert_as_p12("1").await?;
+    let (_, cert_x509) = X509Certificate::from_der(&cert_der)?;
+    let san = cert_x509.subject_alternative_name()?.expect("No SAN extension");
+    let names: Vec<String> = san.value.general_names.iter().map(|name| name.to_string()).collect();
+    assert_eq!(names, ["IPAddress(c0:a8:01:01)", "DNSName(*.home.lan)"]);
 
     Ok(())
 }

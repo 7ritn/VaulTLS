@@ -1,6 +1,7 @@
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use std::env;
+use std::net::IpAddr;
 use openidconnect::{Nonce, PkceCodeVerifier};
 use rocket_okapi::openapi;
 use rocket::{delete, get, post, put, State};
@@ -8,6 +9,7 @@ use rocket::response::Redirect;
 use rocket::serde::json::Json;
 use rocket::http::{Cookie, CookieJar, SameSite};
 use tracing::{debug, info, trace, warn};
+use crate::acme::domain::is_valid_dns_name;
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
 use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
@@ -685,6 +687,22 @@ fn build_ssh_cert(
     }
 }
 
+/// Trims the entries and drops empty ones. Rejecting anything that is neither an IP address nor a
+/// valid DNS name keeps typos like `[::1]` or `192.168.001.001` from silently becoming DNS SANs.
+fn validate_san_names(names: &[String]) -> Result<Vec<String>, ApiError> {
+    names.iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            if name.parse::<IpAddr>().is_ok() || is_valid_dns_name(name) {
+                Ok(name.to_string())
+            } else {
+                Err(ApiError::BadRequest(format!("Invalid DNS name or IP address: {name}")))
+            }
+        })
+        .collect()
+}
+
 async fn build_tls_cert(
     payload: &CreateUserCertificateRequest,
     ca: CA,
@@ -709,8 +727,8 @@ async fn build_tls_cert(
         }
         cert_builder.build_client().map_err(ApiError::from)
     } else {
-        let dns_names = payload.usage_limit.clone().unwrap_or_default();
-        cert_builder = cert_builder.set_dns_san(&dns_names)?;
+        let san_names = validate_san_names(payload.usage_limit.as_deref().unwrap_or_default())?;
+        cert_builder = cert_builder.set_san_names(&san_names)?;
         cert_builder.build_server().map_err(ApiError::from)
     }
 }
