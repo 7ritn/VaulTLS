@@ -1478,3 +1478,44 @@ async fn test_client_cert_key_algorithm_kept_on_renewal() -> Result<()> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn test_server_certificate_ip_sans_survive_renewal() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    let cert_req = CreateUserCertificateRequest {
+        cert_name: TEST_SERVER_CERT_NAME.into(),
+        validity_duration: Some(1),
+        validity_unit: Some(TimespanUnit::Day),
+        user_id: 1,
+        notify_user: None,
+        system_generated_password: false,
+        cert_password: Some(TEST_PASSWORD.to_string()),
+        cert_type: Some(CertificateType::TLSServer),
+        usage_limit: Some(vec!["router.home.lan".to_string(), "192.168.1.1".to_string(), "2001:db8::1".to_string()]),
+        renew_method: Some(CertificateRenewMethod::Renew),
+        ca_id: None,
+        key_algorithm: None,
+    };
+    let response = client
+        .post("/certificates")
+        .header(ContentType::JSON)
+        .body(serde_json::to_string(&cert_req)?)
+        .dispatch()
+        .await;
+    assert_eq!(response.status(), Status::Ok);
+    let old_cert: Certificate = serde_json::from_str(&response.into_string().await.unwrap())?;
+
+    client.run_expiry_check().await;
+    let certs = client.get_certificates().await?;
+    let new_cert = certs.iter().find(|c| c.id != old_cert.id).expect("Certificate was not renewed");
+
+    for id in [old_cert.id, new_cert.id] {
+        let cert_der = client.download_cert_as_p12(&id.to_string()).await?;
+        let (_, cert_x509) = X509Certificate::from_der(&cert_der)?;
+        let san = cert_x509.subject_alternative_name()?.expect("No SAN extension");
+        let names: Vec<String> = san.value.general_names.iter().map(|name| name.to_string()).collect();
+        assert_eq!(names, ["DNSName(router.home.lan)", "IPAddress(c0:a8:01:01)", "IPAddress(20:01:0d:b8:00:00:00:00:00:00:00:00:00:00:00:01)"]);
+    }
+
+    Ok(())
+}

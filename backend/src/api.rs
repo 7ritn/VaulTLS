@@ -726,8 +726,8 @@ async fn build_tls_cert(
         }
         cert_builder.build_client().map_err(ApiError::from)
     } else {
-        let dns_names = payload.usage_limit.clone().unwrap_or_default();
-        cert_builder = cert_builder.set_dns_san(&dns_names)?;
+        let san_names = payload.usage_limit.clone().unwrap_or_default();
+        cert_builder = cert_builder.set_san_names(&san_names)?;
         cert_builder.build_server().map_err(ApiError::from)
     }
 }
