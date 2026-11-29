@@ -1,4 +1,4 @@
-use crate::certs::tls_cert::{get_dns_names, get_timestamp, has_email_san, renewal_validity_days, TLSCertificateBuilder};
+use crate::certs::tls_cert::{get_san_names, get_timestamp, has_email_san, renewal_validity_days, TLSCertificateBuilder};
 use crate::data::enums::TimespanUnit;
 use crate::data::enums::{CertificateRenewMethod, UserRole};
 use crate::data::objects::User;
@@ -196,9 +196,9 @@ async fn handle_expiry(cert: &Certificate, cas: &[CA], db: &VaulTLSDB, mailer_mu
                         }
                         cert_builder.build_client()?
                     } else {
-                        let dns = get_dns_names(cert)?;
+                        let san_names = get_san_names(cert)?;
                         cert_builder
-                            .set_dns_san(&dns)?
+                            .set_san_names(&san_names)?
                             .build_server()?
                     }
                 }
