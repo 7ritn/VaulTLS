@@ -168,3 +168,31 @@ impl From<String> for DataFormat {
         }
     }
 }
+/// Key algorithm used for newly generated TLS keys (CA, intermediate CA and leaf certificates).
+#[derive(Serialize_repr, Deserialize_repr, JsonSchema, TryFromPrimitive, Clone, Debug, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum KeyAlgorithm {
+    #[default]
+    EcdsaP256 = 0,
+    EcdsaP384 = 1,
+}
+
+impl KeyAlgorithm {
+    /// Returns the rcgen algorithm used to generate a key pair of this type.
+    pub(crate) fn rcgen_algorithm(self) -> &'static rcgen::SignatureAlgorithm {
+        match self {
+            KeyAlgorithm::EcdsaP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+            KeyAlgorithm::EcdsaP384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+        }
+    }
+
+    /// Detects the algorithm of the public key in a DER certificate. Fails for keys that are not P-256 or P-384.
+    pub(crate) fn from_cert_der(der: &[u8]) -> anyhow::Result<Self> {
+        let key = openssl::x509::X509::from_der(der)?.public_key()?;
+        match key.ec_key().ok().and_then(|ec| ec.group().curve_name()) {
+            Some(openssl::nid::Nid::X9_62_PRIME256V1) => Ok(KeyAlgorithm::EcdsaP256),
+            Some(openssl::nid::Nid::SECP384R1) => Ok(KeyAlgorithm::EcdsaP384),
+            _ => Err(anyhow::anyhow!("Unsupported key algorithm")),
+        }
+    }
+}

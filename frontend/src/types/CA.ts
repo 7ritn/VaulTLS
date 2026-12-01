@@ -1,5 +1,6 @@
 import {ValidityUnit} from "@/types/ValidityUnit.ts";
 import type {Name} from "@/types/Name.ts";
+import type {KeyAlgorithm} from "@/types/KeyAlgorithm.ts";
 
 export enum CAType {
     TLS = 0,
@@ -24,6 +25,7 @@ export interface CARequirements {
     validity_unit?: ValidityUnit;       // Validity unit (hours, days, months, years)
     parent_id?: number;                 // Parent CA identifier, when creating an intermediate CA
     predecessor_id?: number;            // CA that the new CA succeeds, renewals of its certificates move to the new CA
+    key_algorithm?: KeyAlgorithm;       // Key algorithm; defaults to the parent CA's, or P-256 for root CAs
 }
 
 export enum DataFormat {

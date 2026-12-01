@@ -53,6 +53,7 @@ impl VaulTLSClient {
             validity_unit: Some(TimespanUnit::Year),
             password: Some(TEST_PASSWORD.to_string()),
             default_language: None,
+            key_algorithm: None,
         };
 
         let request = client
@@ -98,6 +99,7 @@ impl VaulTLSClient {
             usage_limit: None,
             renew_method: Some(CertificateRenewMethod::Renew),
             ca_id,
+            key_algorithm: None,
         };
 
         let request = self
@@ -124,6 +126,7 @@ impl VaulTLSClient {
             usage_limit: Some(vec!["test.example.com".to_string()]),
             renew_method: Some(CertificateRenewMethod::Notify),
             ca_id: None,
+            key_algorithm: None,
         };
 
         let request = self
@@ -150,6 +153,7 @@ impl VaulTLSClient {
             usage_limit: Some(vec![TEST_SERVER_CERT_DNS_NAME.to_string()]),
             renew_method: None,
             ca_id: None,
+            key_algorithm: None,
         };
 
         let request = self
@@ -326,6 +330,7 @@ impl VaulTLSClient {
             validity_unit: Some(unit),
             parent_id,
             predecessor_id,
+            key_algorithm: None,
         };
 
         let response = self
@@ -403,6 +408,7 @@ impl VaulTLSClient {
             validity_unit: None,
             parent_id: None,
             predecessor_id: None,
+            key_algorithm: None,
         };
 
         let request = self

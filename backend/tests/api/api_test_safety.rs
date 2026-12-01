@@ -125,6 +125,7 @@ async fn test_create_ca_cannot_outlive_parent() -> Result<()> {
         validity_unit: Some(TimespanUnit::Year),
         parent_id: Some(1),
         predecessor_id: None,
+        key_algorithm: None,
     };
 
     let response = client
@@ -150,6 +151,7 @@ async fn test_create_tls_ca_rejects_ssh_parent() -> Result<()> {
         validity_unit: Some(TimespanUnit::Year),
         parent_id: Some(2),
         predecessor_id: None,
+        key_algorithm: None,
     };
 
     let response = client
@@ -315,6 +317,26 @@ async fn password_disabled_login() -> Result<()> {
         .body(serde_json::to_string(&login_data)?);
     let response = request.dispatch().await;
     assert_ne!(response.status(), Status::Ok);
+
+    Ok(())
+}
+#[tokio::test]
+async fn test_create_ca_rejects_unknown_key_algorithm() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    let request_data = serde_json::json!({
+        "ca_name": {"cn": "Unknown key CA"},
+        "ca_type": 0,
+        "key_algorithm": 42
+    });
+
+    let response = client
+        .post("/certificates/ca")
+        .header(ContentType::JSON)
+        .body(request_data.to_string())
+        .dispatch()
+        .await;
+
+    assert!(response.status().class().is_client_error());
 
     Ok(())
 }

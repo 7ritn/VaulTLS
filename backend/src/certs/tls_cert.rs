@@ -15,7 +15,7 @@ use time::{OffsetDateTime, Duration};
 use openssl::nid::Nid;
 use rcgen::string::Ia5String;
 use x509_parser::prelude::{parse_x509_pem, FromDer, X509Certificate};
-use crate::data::enums::{CertData, CertificateRenewMethod, CertificateType, DataFormat, TimespanUnit};
+use crate::data::enums::{CertData, CertificateRenewMethod, CertificateType, DataFormat, KeyAlgorithm, TimespanUnit};
 use crate::data::enums::CertificateType::{TLSClient, TLSServer};
 use crate::certs::common::{Certificate, CA};
 use crate::data::enums::CAType::TLS;
@@ -61,15 +61,28 @@ impl TLSCertificateBuilder {
     ///     - PKCS#12 Password\
     ///     - Renew Method\
     ///     - User ID\
+    ///     - Key algorithm\
     pub fn try_from(old_cert: &Certificate) -> Result<Self> {
         let validity_d = renewal_validity_days(old_cert);
 
+        // Keep the old key algorithm; fall back to the default for unsupported (e.g. imported RSA) keys.
+        let key_algorithm = get_x509(old_cert)?
+            .and_then(|x509| KeyAlgorithm::from_cert_der(&x509.to_der().ok()?).ok())
+            .unwrap_or_default();
+
         Self::new()?
+            .set_key_algorithm(key_algorithm)?
             .set_name(old_cert.name.clone())?
             .set_valid_until(validity_d as u64, TimespanUnit::Day)?
             .set_password(&old_cert.password)?
             .set_renew_method(old_cert.renew_method)?
             .set_user_id(old_cert.user_id)
+    }
+
+    /// Regenerates the key pair using the given algorithm.
+    pub fn set_key_algorithm(mut self, key_algorithm: KeyAlgorithm) -> Result<Self> {
+        self.key_pair = KeyPair::generate_for(key_algorithm.rcgen_algorithm())?;
+        Ok(self)
     }
 
     pub fn set_name(mut self, name: Name) -> Result<Self, anyhow::Error> {
@@ -290,7 +303,11 @@ pub fn issue_cert_from_csr(
     let authority_key_identifier = openssl::x509::extension::AuthorityKeyIdentifier::new().keyid(true).build(&x509.x509v3_context(Some(&ca_cert), None))?;
     x509.append_extension(authority_key_identifier)?;
 
-    x509.sign(&ca_key, MessageDigest::sha256())?;
+    let digest = match KeyAlgorithm::from_cert_der(&ca.cert) {
+        Ok(KeyAlgorithm::EcdsaP384) => MessageDigest::sha384(),
+        _ => MessageDigest::sha256(),
+    };
+    x509.sign(&ca_key, digest)?;
 
     let cert = x509.build();
 
@@ -377,17 +394,22 @@ pub(crate) fn has_email_san(cert: &Certificate) -> Result<bool, anyhow::Error> {
     Ok(get_san_entries(cert)?.iter().any(|name| name.email().is_some()))
 }
 
-/// Returns the SAN entries of a TLS certificate, or an empty list if it has none.
-fn get_san_entries(cert: &Certificate) -> Result<Vec<openssl::x509::GeneralName>, anyhow::Error> {
-    let x509 = match &cert.data {
+/// Returns the X509 certificate of a TLS certificate, or `None` for SSH certificates.
+fn get_x509(cert: &Certificate) -> Result<Option<X509>, anyhow::Error> {
+    Ok(Some(match &cert.data {
         CertData::Pem(bytes) => X509::from_pem(bytes)?,
         CertData::Pkcs12(bytes) => {
             let encrypted_p12 = Pkcs12::from_der(bytes)?;
             encrypted_p12.parse2(&cert.password)?.cert
                 .ok_or(anyhow!("No certificate found in PKCS#12"))?
         }
-        CertData::SshBundle(_) => return Ok(vec![]),
-    };
+        CertData::SshBundle(_) => return Ok(None),
+    }))
+}
+
+/// Returns the SAN entries of a TLS certificate, or an empty list if it has none.
+fn get_san_entries(cert: &Certificate) -> Result<Vec<openssl::x509::GeneralName>, anyhow::Error> {
+    let Some(x509) = get_x509(cert)? else { return Ok(vec![]) };
     let Some(san) = x509.subject_alt_names() else { return Ok(vec![]) };
     Ok(san.into_iter().collect())
 }
