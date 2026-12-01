@@ -23,7 +23,7 @@ use crate::data::objects::Name;
 
 pub struct TLSCertificateBuilder {
     params: CertificateParams,
-    key_pair: KeyPair,
+    key_pair: Option<KeyPair>,
     created_on: i64,
     valid_until: Option<i64>,
     name: Option<Name>,
@@ -34,7 +34,6 @@ pub struct TLSCertificateBuilder {
 }
 impl TLSCertificateBuilder {
     pub fn new() -> Result<Self> {
-        let key_pair = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let mut params = CertificateParams::default();
         params.not_before = OffsetDateTime::now_utc();
         params.serial_number = Some(SerialNumber::from(rand::random::<u64>()));
@@ -43,7 +42,7 @@ impl TLSCertificateBuilder {
 
         Ok(Self {
             params,
-            key_pair,
+            key_pair: None,
             created_on: created_on_unix as i64,
             valid_until: None,
             name: None,
@@ -67,7 +66,7 @@ impl TLSCertificateBuilder {
 
         // Keep the old key algorithm; fall back to the default for unsupported (e.g. imported RSA) keys.
         let key_algorithm = get_x509(old_cert)?
-            .and_then(|x509| KeyAlgorithm::from_cert_der(&x509.to_der().ok()?).ok())
+            .and_then(|x509| KeyAlgorithm::from_x509(&x509).ok())
             .unwrap_or_default();
 
         Self::new()?
@@ -79,9 +78,9 @@ impl TLSCertificateBuilder {
             .set_user_id(old_cert.user_id)
     }
 
-    /// Regenerates the key pair using the given algorithm.
+    /// Generates the key pair using the given algorithm. Must be called before building.
     pub fn set_key_algorithm(mut self, key_algorithm: KeyAlgorithm) -> Result<Self> {
-        self.key_pair = KeyPair::generate_for(key_algorithm.rcgen_algorithm())?;
+        self.key_pair = Some(KeyPair::generate_for(key_algorithm.rcgen_algorithm())?);
         Ok(self)
     }
 
@@ -141,6 +140,7 @@ impl TLSCertificateBuilder {
     pub fn build_ca(mut self) -> Result<CA, anyhow::Error> {
         let name = self.name.ok_or(anyhow!("X509: name not set"))?;
         let valid_until = self.valid_until.ok_or(anyhow!("X509: valid_until not set"))?;
+        let key_pair = self.key_pair.ok_or(anyhow!("X509: key algorithm not set"))?;
 
         self.params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         self.params.key_usages = vec![
@@ -157,9 +157,9 @@ impl TLSCertificateBuilder {
             let parent_cert_der_obj = CertificateDer::from(parent_cert_der);
             let issuer = Issuer::from_ca_cert_der(&parent_cert_der_obj, parent_key_pair)?;
 
-            self.params.signed_by(&self.key_pair, &issuer)?
+            self.params.signed_by(&key_pair, &issuer)?
         } else {
-            self.params.self_signed(&self.key_pair)?
+            self.params.self_signed(&key_pair)?
         };
 
         Ok(CA{
@@ -169,7 +169,7 @@ impl TLSCertificateBuilder {
             valid_until,
             ca_type: TLS,
             cert: cert.der().to_vec(),
-            key: self.key_pair.serialize_der(),
+            key: key_pair.serialize_der(),
             crl_number: 0,
             parent_id: parent_ca_id,
             revoked_at: None,
@@ -190,6 +190,7 @@ impl TLSCertificateBuilder {
     pub fn build_common(mut self, certificate_type: CertificateType) -> Result<Certificate, anyhow::Error> {
         let name = self.name.ok_or(anyhow!("X509: name not set"))?;
         let valid_until = self.valid_until.ok_or(anyhow!("X509: valid_until not set"))?;
+        let key_pair = self.key_pair.ok_or(anyhow!("X509: key algorithm not set"))?;
         let user_id = self.user_id.ok_or(anyhow!("X509: user_id not set"))?;
         let ca = self.ca.ok_or(anyhow!("X509: CA not set"))?;
 
@@ -205,13 +206,13 @@ impl TLSCertificateBuilder {
         let ca_cert_der_obj = CertificateDer::from(ca.cert.clone());
         let issuer = Issuer::from_ca_cert_der(&ca_cert_der_obj, ca_key_pair)?;
 
-        let cert = self.params.signed_by(&self.key_pair, &issuer)?;
+        let cert = self.params.signed_by(&key_pair, &issuer)?;
         let cert_der = cert.der().to_vec();
 
         // PKCS#12 creation using openssl (as rcgen doesn't support it)
         let openssl_cert = X509::from_der(&cert_der)?;
         let openssl_ca_cert = X509::from_der(&ca.cert)?;
-        let openssl_pkey = PKey::private_key_from_der(&self.key_pair.serialize_der())?;
+        let openssl_pkey = PKey::private_key_from_der(&key_pair.serialize_der())?;
 
         let mut ca_stack = Stack::new()?;
         ca_stack.push(openssl_ca_cert)?;
@@ -303,7 +304,7 @@ pub fn issue_cert_from_csr(
     let authority_key_identifier = openssl::x509::extension::AuthorityKeyIdentifier::new().keyid(true).build(&x509.x509v3_context(Some(&ca_cert), None))?;
     x509.append_extension(authority_key_identifier)?;
 
-    let digest = match KeyAlgorithm::from_cert_der(&ca.cert) {
+    let digest = match KeyAlgorithm::from_x509(&ca_cert) {
         Ok(KeyAlgorithm::EcdsaP384) => MessageDigest::sha384(),
         _ => MessageDigest::sha256(),
     };

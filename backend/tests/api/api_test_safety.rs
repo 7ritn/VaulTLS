@@ -183,6 +183,7 @@ async fn test_create_ca_predecessor_validation() -> Result<()> {
         validity_unit: None,
         parent_id: None,
         predecessor_id: Some(ssh_ca_id),
+        key_algorithm: None,
     };
     let response = client.post("/certificates/ca").header(ContentType::JSON).body(serde_json::to_string(&ssh_request)?).dispatch().await;
     assert_eq!(response.status(), Status::BadRequest);
@@ -320,14 +321,20 @@ async fn password_disabled_login() -> Result<()> {
 
     Ok(())
 }
+
 #[tokio::test]
 async fn test_create_ca_rejects_unknown_key_algorithm() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
-    let request_data = serde_json::json!({
-        "ca_name": {"cn": "Unknown key CA"},
-        "ca_type": 0,
-        "key_algorithm": 42
-    });
+    let mut request_data = serde_json::to_value(CreateCARequest {
+        ca_name: "Unknown key CA".into(),
+        ca_type: CAType::TLS,
+        validity_duration: None,
+        validity_unit: None,
+        parent_id: None,
+        predecessor_id: None,
+        key_algorithm: None,
+    })?;
+    request_data["key_algorithm"] = 42.into();
 
     let response = client
         .post("/certificates/ca")
@@ -336,7 +343,8 @@ async fn test_create_ca_rejects_unknown_key_algorithm() -> Result<()> {
         .dispatch()
         .await;
 
-    assert!(response.status().class().is_client_error());
+    assert_eq!(response.status(), Status::UnprocessableEntity);
+    assert_eq!(client.get_all_ca().await?.len(), 1);
 
     Ok(())
 }

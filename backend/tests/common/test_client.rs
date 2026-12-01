@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use serde_json::Value;
 use vaultls::create_test_rocket;
 use vaultls::data::api::{CreateCARequest, CreateUserCertificateRequest, CreateUserRequest, LoginRequest, SetupRequest};
-use vaultls::data::enums::{CAType, CertificateRenewMethod, CertificateType, TimespanUnit, UserRole};
+use vaultls::data::enums::{CAType, CertificateRenewMethod, CertificateType, KeyAlgorithm, TimespanUnit, UserRole};
 use openssl::bn::BigNum;
 use x509_parser::asn1_rs::FromDer;
 use x509_parser::pem::Pem;
@@ -43,6 +43,10 @@ impl VaulTLSClient {
     }
 
     pub(crate) async fn new_setup() -> Self {
+        Self::new_setup_with_key_algorithm(None).await
+    }
+
+    async fn new_setup_with_key_algorithm(key_algorithm: Option<KeyAlgorithm>) -> Self {
         let client = Self::new().await;
 
         let setup_data = SetupRequest{
@@ -53,7 +57,7 @@ impl VaulTLSClient {
             validity_unit: Some(TimespanUnit::Year),
             password: Some(TEST_PASSWORD.to_string()),
             default_language: None,
-            key_algorithm: None,
+            key_algorithm,
         };
 
         let request = client
@@ -69,6 +73,12 @@ impl VaulTLSClient {
 
     pub(crate) async fn new_authenticated() -> Self {
         let client = Self::new_setup().await;
+        client.login(TEST_USER_EMAIL, TEST_PASSWORD).await.unwrap();
+        client
+    }
+
+    pub(crate) async fn new_authenticated_with_key_algorithm(key_algorithm: KeyAlgorithm) -> Self {
+        let client = Self::new_setup_with_key_algorithm(Some(key_algorithm)).await;
         client.login(TEST_USER_EMAIL, TEST_PASSWORD).await.unwrap();
         client
     }
@@ -332,11 +342,14 @@ impl VaulTLSClient {
             predecessor_id,
             key_algorithm: None,
         };
+        self.create_ca(&data).await
+    }
 
+    pub(crate) async fn create_ca(&self, data: &CreateCARequest) -> Result<(Status, Option<i64>)> {
         let response = self
             .post("/certificates/ca")
             .header(ContentType::JSON)
-            .body(serde_json::to_string(&data)?)
+            .body(serde_json::to_string(data)?)
             .dispatch()
             .await;
         let status = response.status();
@@ -362,6 +375,7 @@ impl VaulTLSClient {
             usage_limit: None,
             renew_method: Some(CertificateRenewMethod::Renew),
             ca_id: Some(ca_id),
+            key_algorithm: None,
         };
 
         let response = self

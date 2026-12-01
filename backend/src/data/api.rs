@@ -28,7 +28,6 @@ pub struct SetupRequest {
     pub validity_unit: Option<TimespanUnit>,
     pub password: Option<String>,
     pub default_language: Option<String>,
-    /// Key algorithm for the root CA. Defaults to ECDSA P-256.
     pub key_algorithm: Option<KeyAlgorithm>,
 }
 
@@ -63,7 +62,6 @@ pub struct CreateCARequest {
     pub validity_unit: Option<TimespanUnit>,
     pub parent_id: Option<i64>,
     pub predecessor_id: Option<i64>,
-    /// Key algorithm for the CA. Defaults to the parent CA's algorithm, or ECDSA P-256 for root CAs.
     pub key_algorithm: Option<KeyAlgorithm>,
 }
 
@@ -80,7 +78,6 @@ pub struct CreateUserCertificateRequest {
     pub usage_limit: Option<Vec<String>>,
     pub renew_method: Option<CertificateRenewMethod>,
     pub ca_id: Option<i64>,
-    /// Key algorithm for TLS certificates. Defaults to the issuing CA's algorithm.
     pub key_algorithm: Option<KeyAlgorithm>,
 }
 
