@@ -1,4 +1,7 @@
+use anyhow::anyhow;
 use num_enum::TryFromPrimitive;
+use openssl::nid::Nid;
+use openssl::x509::{X509, X509Ref};
 use rocket_okapi::JsonSchema;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use serde_repr::{Deserialize_repr, Serialize_repr};
@@ -166,5 +169,38 @@ impl From<String> for DataFormat {
             "pem" => DataFormat::PEM,
             _ => DataFormat::DER,
         }
+    }
+}
+
+/// Key algorithm used for newly generated TLS keys (CA, intermediate CA and leaf certificates).
+#[derive(Serialize_repr, Deserialize_repr, JsonSchema, TryFromPrimitive, Clone, Debug, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum KeyAlgorithm {
+    #[default]
+    EcdsaP256 = 0,
+    EcdsaP384 = 1,
+}
+
+impl KeyAlgorithm {
+    /// Returns the rcgen algorithm used to generate a key pair of this type.
+    pub(crate) fn rcgen_algorithm(self) -> &'static rcgen::SignatureAlgorithm {
+        match self {
+            KeyAlgorithm::EcdsaP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+            KeyAlgorithm::EcdsaP384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+        }
+    }
+
+    /// Detects the algorithm of a certificate's public key. Fails for keys that are not P-256 or P-384.
+    pub(crate) fn from_x509(cert: &X509Ref) -> anyhow::Result<Self> {
+        match cert.public_key()?.ec_key().ok().and_then(|ec| ec.group().curve_name()) {
+            Some(Nid::X9_62_PRIME256V1) => Ok(KeyAlgorithm::EcdsaP256),
+            Some(Nid::SECP384R1) => Ok(KeyAlgorithm::EcdsaP384),
+            _ => Err(anyhow!("Unsupported key algorithm")),
+        }
+    }
+
+    pub(crate) fn from_cert_der(der: &[u8]) -> anyhow::Result<Self> {
+        let cert = X509::from_der(der)?;
+        Self::from_x509(&cert)
     }
 }
