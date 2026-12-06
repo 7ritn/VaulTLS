@@ -380,13 +380,13 @@ async fn test_server_cert_san_validation() -> Result<()> {
     }
     assert!(client.get_certificates().await?.is_empty());
 
-    let response = create(&[" 192.168.1.1 ", "", "  ", "*.home.lan"]).dispatch().await;
+    let response = create(&[" 192.168.1.1 ", "", "  ", "*.home.lan", "app_backend"]).dispatch().await;
     assert_eq!(response.status(), Status::Ok);
     let cert_der = client.download_cert_as_p12("1").await?;
     let (_, cert_x509) = X509Certificate::from_der(&cert_der)?;
     let san = cert_x509.subject_alternative_name()?.expect("No SAN extension");
     let names: Vec<String> = san.value.general_names.iter().map(|name| name.to_string()).collect();
-    assert_eq!(names, ["IPAddress(c0:a8:01:01)", "DNSName(*.home.lan)"]);
+    assert_eq!(names, ["IPAddress(c0:a8:01:01)", "DNSName(*.home.lan)", "DNSName(app_backend)"]);
 
     Ok(())
 }

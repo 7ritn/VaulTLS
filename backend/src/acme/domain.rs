@@ -35,7 +35,8 @@ pub fn matches_domain(pattern: &str, domain: &str) -> bool {
     }
 }
 
-/// Returns true if `name` is a syntactically valid DNS name per RFC 952/1123.
+/// Returns true if `name` is a syntactically valid DNS name per RFC 952/1123, except that
+/// underscores are allowed in labels, since private hostnames like Docker service names use them.
 /// A leading `*.` wildcard prefix is accepted; the rest of the name is then
 /// validated as a normal DNS name (e.g. `*.example.com` is valid).
 pub fn is_valid_dns_name(name: &str) -> bool {
@@ -61,7 +62,7 @@ pub fn is_valid_dns_name(name: &str) -> bool {
         if label.starts_with('-') || label.ends_with('-') {
             return false;
         }
-        if !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        if !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return false;
         }
     }
@@ -229,6 +230,7 @@ mod tests {
         assert!(is_valid_dns_name("foo-bar.example.com"));
         assert!(is_valid_dns_name("xn--nxasmq6b.com")); // punycode
         assert!(is_valid_dns_name("a")); // single label
+        assert!(is_valid_dns_name("app_backend")); // underscore
     }
 
     #[test]
@@ -254,7 +256,6 @@ mod tests {
     #[test]
     fn invalid_dns_special_chars() {
         assert!(!is_valid_dns_name("exam ple.com")); // space
-        assert!(!is_valid_dns_name("exam_ple.com")); // underscore
         assert!(!is_valid_dns_name("exam*ple.com")); // wildcard char in label
     }
 
