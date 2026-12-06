@@ -277,7 +277,6 @@ pub(crate) struct OIDC {
     pub(crate) callback_url: String,
     #[serde(skip)]
     pub(crate) additional_audiences: Vec<String>,
-    /// Link OIDC logins to existing accounts by email even if the provider does not mark it as verified
     #[serde(default)]
     pub(crate) skip_email_verification: bool,
 }

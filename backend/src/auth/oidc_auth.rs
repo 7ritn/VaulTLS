@@ -72,8 +72,7 @@ impl OidcAuth {
         Ok((auth_url, pkce_verifier, nonce))
     }
 
-    /// Verify the callback code, which the client received from OIDC provider.
-    /// Also returns whether the provider asserted that the email address is verified.
+    /// Verify the callback code, which the client received from OIDC provider
     pub(crate) async fn verify_auth_code(&mut self, code: String, pkce: PkceCodeVerifier, nonce: Nonce) -> anyhow::Result<(User, bool)> {
         let auth_code = AuthorizationCode::new(code.clone());
 
