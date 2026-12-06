@@ -248,20 +248,6 @@
                   :placeholder="$t('overview.generateModal.enterOU')"
               />
             </div>
-            <div class="mb-3">
-              <label for="certType" class="form-label">{{ $t('overview.generateModal.certType') }}</label>
-              <select
-                  class="form-select"
-                  id="certType"
-                  v-model="certReq.cert_type"
-                  required
-              >
-                <option :value="CertificateType.TLSClient">{{ $t('overview.generateModal.tlsClient') }}</option>
-                <option :value="CertificateType.TLSServer">{{ $t('overview.generateModal.tlsServer') }}</option>
-                <option :value="CertificateType.SSHClient">{{ $t('overview.generateModal.sshClient') }}</option>
-                <option :value="CertificateType.SSHServer">{{ $t('overview.generateModal.sshServer') }}</option>
-              </select>
-            </div>
             <div class="mb-3" v-if="certReq.cert_type == CertificateType.TLSServer || certReq.cert_type == CertificateType.SSHClient || certReq.cert_type == CertificateType.SSHServer">
               <label class="form-label" v-if="certReq.cert_type == CertificateType.TLSServer">{{ $t('overview.generateModal.dnsNames') }}</label>
               <label class="form-label" v-if="certReq.cert_type == CertificateType.SSHClient || certReq.cert_type == CertificateType.SSHServer">{{ $t('overview.generateModal.principals') }}</label>
@@ -342,14 +328,6 @@
                 </select>
               </div>
             </div>
-            <div class="mb-3" v-if="certReq.cert_type === CertificateType.TLSClient || certReq.cert_type === CertificateType.TLSServer">
-              <label for="certKeyAlgorithm" class="form-label">{{ $t('common.keyAlgorithm') }}</label>
-              <select id="certKeyAlgorithm" v-model="certReq.key_algorithm" class="form-select">
-                <option :value="undefined">{{ $t('common.keyAlgorithmDefault') }}</option>
-                <option :value="KeyAlgorithm.EcdsaP256">ECDSA P-256</option>
-                <option :value="KeyAlgorithm.EcdsaP384">ECDSA P-384</option>
-              </select>
-            </div>
             <div class="mb-3 form-check form-switch">
               <input
                   type="checkbox"
@@ -373,20 +351,6 @@
                   :placeholder="$t('overview.generateModal.enterPassword')"
               />
             </div>
-            <div class="mb-3">
-              <label for="renewMethod" class="form-label">{{ $t('overview.generateModal.renewMethod') }}</label>
-              <select
-                  class="form-select"
-                  id="renewMethod"
-                  v-model="certReq.renew_method"
-                  required
-              >
-                <option :value="CertificateRenewMethod.None">{{ $t('overview.generateModal.renewNone') }}</option>
-                <option :value="CertificateRenewMethod.Notify">{{ $t('overview.generateModal.renewRemind') }}</option>
-                <option :value="CertificateRenewMethod.Renew" v-if="certReq.cert_type == CertificateType.TLSServer || certReq.cert_type == CertificateType.TLSClient">{{ $t('overview.generateModal.renewRenew') }}</option>
-                <option :value="CertificateRenewMethod.RenewAndNotify" v-if="certReq.cert_type == CertificateType.TLSServer || certReq.cert_type == CertificateType.TLSClient">{{ $t('overview.generateModal.renewAndNotify') }}</option>
-              </select>
-            </div>
             <div v-if="isMailValid" class="mb-3 form-check form-switch">
               <input
                   type="checkbox"
@@ -398,6 +362,55 @@
               <label class="form-check-label" for="notify-user">
                 {{ $t('overview.generateModal.notifyUser') }}
               </label>
+            </div>
+            <button
+                id="certAdvancedToggle"
+                type="button"
+                class="btn btn-link p-0 mb-3 text-decoration-none"
+                :aria-expanded="showAdvanced"
+                aria-controls="certAdvanced"
+                @click="showAdvanced = !showAdvanced"
+            >
+              <i class="bi" :class="showAdvanced ? 'bi-chevron-down' : 'bi-chevron-right'"></i>
+              {{ $t('overview.generateModal.advanced') }}
+            </button>
+            <div v-show="showAdvanced" id="certAdvanced">
+              <div class="mb-3">
+                <label for="certType" class="form-label">{{ $t('overview.generateModal.certType') }}</label>
+                <select
+                    class="form-select"
+                    id="certType"
+                    v-model="certReq.cert_type"
+                    required
+                >
+                  <option :value="CertificateType.TLSClient">{{ $t('overview.generateModal.tlsClient') }}</option>
+                  <option :value="CertificateType.TLSServer">{{ $t('overview.generateModal.tlsServer') }}</option>
+                  <option :value="CertificateType.SSHClient">{{ $t('overview.generateModal.sshClient') }}</option>
+                  <option :value="CertificateType.SSHServer">{{ $t('overview.generateModal.sshServer') }}</option>
+                </select>
+              </div>
+              <div class="mb-3">
+                <label for="renewMethod" class="form-label">{{ $t('overview.generateModal.renewMethod') }}</label>
+                <select
+                    class="form-select"
+                    id="renewMethod"
+                    v-model="certReq.renew_method"
+                    required
+                >
+                  <option :value="CertificateRenewMethod.None">{{ $t('overview.generateModal.renewNone') }}</option>
+                  <option :value="CertificateRenewMethod.Notify">{{ $t('overview.generateModal.renewRemind') }}</option>
+                  <option :value="CertificateRenewMethod.Renew" v-if="certReq.cert_type == CertificateType.TLSServer || certReq.cert_type == CertificateType.TLSClient">{{ $t('overview.generateModal.renewRenew') }}</option>
+                  <option :value="CertificateRenewMethod.RenewAndNotify" v-if="certReq.cert_type == CertificateType.TLSServer || certReq.cert_type == CertificateType.TLSClient">{{ $t('overview.generateModal.renewAndNotify') }}</option>
+                </select>
+              </div>
+              <div class="mb-3" v-if="certReq.cert_type === CertificateType.TLSClient || certReq.cert_type === CertificateType.TLSServer">
+                <label for="certKeyAlgorithm" class="form-label">{{ $t('common.keyAlgorithm') }}</label>
+                <select id="certKeyAlgorithm" v-model="certReq.key_algorithm" class="form-select">
+                  <option :value="undefined">{{ $t('common.keyAlgorithmDefault') }}</option>
+                  <option :value="KeyAlgorithm.EcdsaP256">ECDSA P-256</option>
+                  <option :value="KeyAlgorithm.EcdsaP384">ECDSA P-384</option>
+                </select>
+              </div>
             </div>
           </div>
           <div class="modal-footer">
@@ -665,6 +678,7 @@ const importImportReq = reactive<ImportUserCertificateRequest>({
 });
 
 const showOUField = ref(false);
+const showAdvanced = ref(false);
 
 const isMailValid = computed(() => {
   return (settings.value?.mail.smtp_host.length ?? 0) > 0 && (settings.value?.mail.smtp_port ?? 0) > 0;
@@ -722,6 +736,7 @@ const closeGenerateModal = () => {
   certReq.ca_id = undefined;
   certReq.key_algorithm = undefined;
   showOUField.value = false;
+  showAdvanced.value = false;
 };
 
 const showImportModal = async () => {

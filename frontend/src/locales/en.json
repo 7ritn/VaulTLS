@@ -82,6 +82,7 @@
     },
     "generateModal": {
       "title": "Generate New Certificate",
+      "advanced": "Advanced",
       "blank": "(Blank)",
       "commonName": "Common Name",
       "enterCommonName": "Enter certificate common name",

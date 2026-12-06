@@ -60,6 +60,7 @@ def test_renewal_remind(page):
     page.fill("#certPassword", "password")
     page.fill("#validity", "0")
     page.select_option("#validity_unit", "0")
+    page.click("#certAdvancedToggle")
     page.select_option("#renewMethod", "1")
     page.click("button:has-text('Create Certificate')")
 
@@ -79,6 +80,7 @@ def test_renewal_renew_notify(page):
     page.fill("#certPassword", "password")
     page.fill("#validity", "0")
     page.select_option("#validity_unit", "0")
+    page.click("#certAdvancedToggle")
     page.select_option("#renewMethod", "3")
     page.click("button:has-text('Create Certificate')")
 
