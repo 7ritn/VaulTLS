@@ -295,9 +295,10 @@ pub(crate) async fn oidc_callback(
 
             jar.remove_private("oidc_state");
 
-            let mut user = oidc.verify_auth_code(response.code.to_string(), pkce_verifier, nonce).await?;
+            let (user, email_verified) = oidc.verify_auth_code(response.code.to_string(), pkce_verifier, nonce).await?;
 
-            user = state.db.register_oidc_user(user).await?;
+            let link_by_email = email_verified || state.settings.get_oidc().skip_email_verification;
+            let user = state.db.register_oidc_user(user, link_by_email).await?;
 
             let jwt_key = state.settings.get_jwt_key()?;
             let token = generate_token(&jwt_key, user.id, user.role)?;

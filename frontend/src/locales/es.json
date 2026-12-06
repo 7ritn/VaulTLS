@@ -211,7 +211,9 @@
       "clientId": "ID de cliente",
       "clientSecret": "Secreto de cliente",
       "authUrl": "URL de autorización",
-      "callbackUrl": "URL de devolución de llamada"
+      "callbackUrl": "URL de devolución de llamada",
+      "skipEmailVerification": "Vincular cuentas por correo electrónico no verificado",
+      "skipEmailVerificationHint": "Actívelo solo si su proveedor OIDC no envía el claim email_verified y los usuarios no pueden elegir su propia dirección de correo. De lo contrario, cualquiera que pueda definir un correo en el proveedor puede apoderarse de la cuenta de VaulTLS correspondiente."
     },
     "user": {
       "heading": "Usuario",
