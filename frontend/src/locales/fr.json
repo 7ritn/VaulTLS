@@ -175,6 +175,8 @@
   "users": {
     "title": "Utilisateurs",
     "colRole": "Rôle",
+    "roleUser": "Utilisateur",
+    "roleAdmin": "Administrateur",
     "createUser": "Créer un utilisateur",
     "createModal": {
       "title": "Créer un utilisateur",

@@ -169,7 +169,7 @@
                   v-model="caReq.ca_name.ou"
                   type="text"
                   class="form-control"
-                  placeholder="Enter organizational unit (optional)"
+                  :placeholder="$t('overview.generateModal.enterOU')"
               />
             </div>
             <div class="mb-3" v-if="caReq.ca_type === CAType.TLS">

@@ -26,7 +26,7 @@
           <tr v-for="user in userStore.users" :key="user.id">
             <td :id="'UserName-' + user.id">{{ user.name }}</td>
             <td :id="'UserMail-' + user.id">{{ user.email }}</td>
-            <td :id="'UserRole-' + user.id">{{ UserRole[user.role] }}</td>
+            <td :id="'UserRole-' + user.id">{{ $t(user.role === UserRole.Admin ? 'users.roleAdmin' : 'users.roleUser') }}</td>
             <td>
               <div class="d-flex flex-sm-row flex-column gap-1">
                 <button
@@ -107,8 +107,8 @@
                     v-model="newUser.role"
                     required
                 >
-                  <option :value="UserRole.User">User</option>
-                  <option :value="UserRole.Admin">Admin</option>
+                  <option :value="UserRole.User">{{ $t('users.roleUser') }}</option>
+                  <option :value="UserRole.Admin">{{ $t('users.roleAdmin') }}</option>
                 </select>
               </div>
 
