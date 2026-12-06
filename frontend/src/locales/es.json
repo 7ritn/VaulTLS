@@ -73,6 +73,7 @@
     "noRevokedCerts": "No se encontraron certificados revocados.",
     "generateModal": {
       "title": "Generar nuevo certificado",
+      "advanced": "Avanzado",
       "blank": "(Blanco)",
       "commonName": "Nombre común",
       "enterCommonName": "Introduzca el nombre común del certificado",
