@@ -15,7 +15,7 @@ use time::{OffsetDateTime, Duration};
 use openssl::nid::Nid;
 use rcgen::string::Ia5String;
 use x509_parser::prelude::{parse_x509_pem, FromDer, X509Certificate};
-use crate::data::enums::{CertData, CertificateRenewMethod, CertificateType, DataFormat, TimespanUnit};
+use crate::data::enums::{CertData, CertificateRenewMethod, CertificateType, DataFormat, KeyAlgorithm, TimespanUnit};
 use crate::data::enums::CertificateType::{TLSClient, TLSServer};
 use crate::certs::common::{Certificate, CA};
 use crate::data::enums::CAType::TLS;
@@ -23,7 +23,7 @@ use crate::data::objects::Name;
 
 pub struct TLSCertificateBuilder {
     params: CertificateParams,
-    key_pair: KeyPair,
+    key_pair: Option<KeyPair>,
     created_on: i64,
     valid_until: Option<i64>,
     name: Option<Name>,
@@ -34,7 +34,6 @@ pub struct TLSCertificateBuilder {
 }
 impl TLSCertificateBuilder {
     pub fn new() -> Result<Self> {
-        let key_pair = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let mut params = CertificateParams::default();
         params.not_before = OffsetDateTime::now_utc();
         params.serial_number = Some(SerialNumber::from(rand::random::<u64>()));
@@ -43,7 +42,7 @@ impl TLSCertificateBuilder {
 
         Ok(Self {
             params,
-            key_pair,
+            key_pair: None,
             created_on: created_on_unix as i64,
             valid_until: None,
             name: None,
@@ -61,15 +60,28 @@ impl TLSCertificateBuilder {
     ///     - PKCS#12 Password\
     ///     - Renew Method\
     ///     - User ID\
+    ///     - Key algorithm\
     pub fn try_from(old_cert: &Certificate) -> Result<Self> {
         let validity_d = renewal_validity_days(old_cert);
 
+        // Keep the old key algorithm; fall back to the default for unsupported (e.g. imported RSA) keys.
+        let key_algorithm = get_x509(old_cert)?
+            .and_then(|x509| KeyAlgorithm::from_x509(&x509).ok())
+            .unwrap_or_default();
+
         Self::new()?
+            .set_key_algorithm(key_algorithm)?
             .set_name(old_cert.name.clone())?
             .set_valid_until(validity_d as u64, TimespanUnit::Day)?
             .set_password(&old_cert.password)?
             .set_renew_method(old_cert.renew_method)?
             .set_user_id(old_cert.user_id)
+    }
+
+    /// Generates the key pair using the given algorithm. Must be called before building.
+    pub fn set_key_algorithm(mut self, key_algorithm: KeyAlgorithm) -> Result<Self> {
+        self.key_pair = Some(KeyPair::generate_for(key_algorithm.rcgen_algorithm())?);
+        Ok(self)
     }
 
     pub fn set_name(mut self, name: Name) -> Result<Self, anyhow::Error> {
@@ -128,6 +140,7 @@ impl TLSCertificateBuilder {
     pub fn build_ca(mut self) -> Result<CA, anyhow::Error> {
         let name = self.name.ok_or(anyhow!("X509: name not set"))?;
         let valid_until = self.valid_until.ok_or(anyhow!("X509: valid_until not set"))?;
+        let key_pair = self.key_pair.ok_or(anyhow!("X509: key algorithm not set"))?;
 
         self.params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         self.params.key_usages = vec![
@@ -144,9 +157,9 @@ impl TLSCertificateBuilder {
             let parent_cert_der_obj = CertificateDer::from(parent_cert_der);
             let issuer = Issuer::from_ca_cert_der(&parent_cert_der_obj, parent_key_pair)?;
 
-            self.params.signed_by(&self.key_pair, &issuer)?
+            self.params.signed_by(&key_pair, &issuer)?
         } else {
-            self.params.self_signed(&self.key_pair)?
+            self.params.self_signed(&key_pair)?
         };
 
         Ok(CA{
@@ -156,7 +169,7 @@ impl TLSCertificateBuilder {
             valid_until,
             ca_type: TLS,
             cert: cert.der().to_vec(),
-            key: self.key_pair.serialize_der(),
+            key: key_pair.serialize_der(),
             crl_number: 0,
             parent_id: parent_ca_id,
             revoked_at: None,
@@ -177,6 +190,7 @@ impl TLSCertificateBuilder {
     pub fn build_common(mut self, certificate_type: CertificateType) -> Result<Certificate, anyhow::Error> {
         let name = self.name.ok_or(anyhow!("X509: name not set"))?;
         let valid_until = self.valid_until.ok_or(anyhow!("X509: valid_until not set"))?;
+        let key_pair = self.key_pair.ok_or(anyhow!("X509: key algorithm not set"))?;
         let user_id = self.user_id.ok_or(anyhow!("X509: user_id not set"))?;
         let ca = self.ca.ok_or(anyhow!("X509: CA not set"))?;
 
@@ -192,13 +206,13 @@ impl TLSCertificateBuilder {
         let ca_cert_der_obj = CertificateDer::from(ca.cert.clone());
         let issuer = Issuer::from_ca_cert_der(&ca_cert_der_obj, ca_key_pair)?;
 
-        let cert = self.params.signed_by(&self.key_pair, &issuer)?;
+        let cert = self.params.signed_by(&key_pair, &issuer)?;
         let cert_der = cert.der().to_vec();
 
         // PKCS#12 creation using openssl (as rcgen doesn't support it)
         let openssl_cert = X509::from_der(&cert_der)?;
         let openssl_ca_cert = X509::from_der(&ca.cert)?;
-        let openssl_pkey = PKey::private_key_from_der(&self.key_pair.serialize_der())?;
+        let openssl_pkey = PKey::private_key_from_der(&key_pair.serialize_der())?;
 
         let mut ca_stack = Stack::new()?;
         ca_stack.push(openssl_ca_cert)?;
@@ -290,7 +304,11 @@ pub fn issue_cert_from_csr(
     let authority_key_identifier = openssl::x509::extension::AuthorityKeyIdentifier::new().keyid(true).build(&x509.x509v3_context(Some(&ca_cert), None))?;
     x509.append_extension(authority_key_identifier)?;
 
-    x509.sign(&ca_key, MessageDigest::sha256())?;
+    let digest = match KeyAlgorithm::from_x509(&ca_cert) {
+        Ok(KeyAlgorithm::EcdsaP384) => MessageDigest::sha384(),
+        _ => MessageDigest::sha256(),
+    };
+    x509.sign(&ca_key, digest)?;
 
     let cert = x509.build();
 
@@ -377,17 +395,22 @@ pub(crate) fn has_email_san(cert: &Certificate) -> Result<bool, anyhow::Error> {
     Ok(get_san_entries(cert)?.iter().any(|name| name.email().is_some()))
 }
 
-/// Returns the SAN entries of a TLS certificate, or an empty list if it has none.
-fn get_san_entries(cert: &Certificate) -> Result<Vec<openssl::x509::GeneralName>, anyhow::Error> {
-    let x509 = match &cert.data {
+/// Returns the X509 certificate of a TLS certificate, or `None` for SSH certificates.
+fn get_x509(cert: &Certificate) -> Result<Option<X509>, anyhow::Error> {
+    Ok(Some(match &cert.data {
         CertData::Pem(bytes) => X509::from_pem(bytes)?,
         CertData::Pkcs12(bytes) => {
             let encrypted_p12 = Pkcs12::from_der(bytes)?;
             encrypted_p12.parse2(&cert.password)?.cert
                 .ok_or(anyhow!("No certificate found in PKCS#12"))?
         }
-        CertData::SshBundle(_) => return Ok(vec![]),
-    };
+        CertData::SshBundle(_) => return Ok(None),
+    }))
+}
+
+/// Returns the SAN entries of a TLS certificate, or an empty list if it has none.
+fn get_san_entries(cert: &Certificate) -> Result<Vec<openssl::x509::GeneralName>, anyhow::Error> {
+    let Some(x509) = get_x509(cert)? else { return Ok(vec![]) };
     let Some(san) = x509.subject_alt_names() else { return Ok(vec![]) };
     Ok(san.into_iter().collect())
 }

@@ -240,6 +240,14 @@
                   </option>
                 </select>
               </div>
+              <div class="mb-3" v-if="caReq.ca_type === CAType.TLS">
+                <label for="caKeyAlgorithm" class="form-label">{{ $t('common.keyAlgorithm') }}</label>
+                <select id="caKeyAlgorithm" v-model="caReq.key_algorithm" class="form-select">
+                  <option :value="undefined">{{ $t('common.keyAlgorithmDefault') }}</option>
+                  <option :value="KeyAlgorithm.EcdsaP256">ECDSA P-256</option>
+                  <option :value="KeyAlgorithm.EcdsaP384">ECDSA P-384</option>
+                </select>
+              </div>
             </div>
             <div v-if="caWouldOutliveParent" class="alert alert-warning">
               {{ $t('ca.createModal.parentValidityWarning', { date: selectedParentValidUntil }) }}
@@ -421,6 +429,7 @@ import {useCAStore} from '@/stores/cas';
 import {type CA, type CARequirements, CAType, DataFormat, type ImportCARequest} from '@/types/CA';
 import {useAuthStore} from '@/stores/auth';
 import {ValidityUnit} from "@/types/ValidityUnit.ts";
+import {KeyAlgorithm} from "@/types/KeyAlgorithm.ts";
 
 // stores
 const caStore = useCAStore();
@@ -511,6 +520,7 @@ const closeCreateModal = () => {
   caReq.validity_unit = ValidityUnit.Year;
   caReq.parent_id = undefined;
   caReq.predecessor_id = undefined;
+  caReq.key_algorithm = undefined;
   showOUField.value = false;
   showAdvanced.value = false;
 };
