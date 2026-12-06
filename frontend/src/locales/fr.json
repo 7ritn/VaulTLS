@@ -1,4 +1,127 @@
 {
+  "common": {
+    "keyAlgorithm": "Algorithme de clé",
+    "keyAlgorithmDefault": "Par défaut (identique à l’AC émettrice, P-256 pour les AC racines)",
+    "cancel": "Annuler",
+    "delete": "Supprimer",
+    "save": "Enregistrer",
+    "download": "Télécharger",
+    "loading": "Chargement...",
+    "hours": "Heures",
+    "days": "Jours",
+    "months": "Mois",
+    "years": "Années",
+    "actions": "Actions",
+    "password": "Mot de passe",
+    "email": "E-mail",
+    "username": "Nom d’utilisateur",
+    "validity": "Validité",
+    "creating": "Création...",
+    "importing": "Importation...",
+    "import": "Importer",
+    "optional": "facultatif",
+    "format": "Format",
+    "hideOu": "Masquer le champ OU",
+    "addOu": "Ajouter une OU (groupe)",
+    "ouGroup": "OU (groupe)",
+    "colName": "Nom",
+    "colGroup": "Groupe",
+    "colType": "Type",
+    "colCreatedOn": "Créé le",
+    "colValidUntil": "Valide jusqu’au",
+    "colCaId": "ID de l’AC",
+    "enterValidityPeriod": "Saisissez la durée de validité",
+    "or": "ou",
+    "hostname": "nom d’hôte"
+  },
+  "sidebar": {
+    "overview": "Vue d’ensemble",
+    "ca": "Autorités de certification",
+    "users": "Utilisateurs",
+    "acme": "ACME",
+    "settings": "Paramètres",
+    "logout": "Se déconnecter",
+    "lightMode": "Mode clair",
+    "darkMode": "Mode sombre",
+    "autoMode": "Mode automatique",
+    "version": "Version : {version}"
+  },
+  "login": {
+    "loginButton": "Se connecter",
+    "loginWithOAuth": "Se connecter avec OAuth",
+    "noPasswordAuth": "L’authentification par mot de passe n’est pas configurée.",
+    "loginFailed": "Échec de la connexion. Veuillez réessayer."
+  },
+  "setup": {
+    "hello": "Bonjour",
+    "oidcNotice": "OAuth (OIDC) est configuré. Vous pouvez tout de même définir un mot de passe pour la connexion locale si vous le souhaitez.",
+    "caName": "Nom de l’entité de l’AC",
+    "caValidity": "Validité de l’AC",
+    "passwordHintOidc": "Vous pouvez laisser ce champ vide si vous utilisez OAuth (OIDC).",
+    "passwordHintRequired": "Requis pour la connexion locale.",
+    "completeSetup": "Terminer la configuration",
+    "setupFailed": "Échec de la configuration."
+  },
+  "overview": {
+    "title": "Certificats",
+    "hideAcmeCerts": "Masquer les certificats ACME",
+    "colUser": "Utilisateur",
+    "colRenewMethod": "Méthode de renouvellement",
+    "revoke": "Révoquer",
+    "createCertificate": "Créer un certificat",
+    "importCertificate": "Importer un certificat",
+    "loadingCerts": "Chargement des certificats...",
+    "revokedSection": "Certificats révoqués",
+    "colCreated": "Créé",
+    "colValidity": "Validité",
+    "colRevoked": "Révoqué",
+    "noRevokedCerts": "Aucun certificat révoqué.",
+    "importModal": {
+      "title": "Importer un certificat utilisateur",
+      "uploadFile": "Importer un fichier"
+    },
+    "generateModal": {
+      "title": "Générer un certificat",
+      "advanced": "Options avancées",
+      "blank": "(Vide)",
+      "commonName": "Nom commun",
+      "enterCommonName": "Saisissez le nom commun du certificat",
+      "certType": "Type de certificat",
+      "tlsClient": "Client TLS",
+      "tlsServer": "Serveur TLS",
+      "sshClient": "Client SSH",
+      "sshServer": "Serveur SSH",
+      "dnsNames": "Noms DNS / Adresses IP",
+      "principals": "Principaux",
+      "usagePlaceholder": "Usage {n}",
+      "user": "Utilisateur",
+      "selectUser": "Sélectionnez un utilisateur",
+      "enterOU": "Saisissez l’unité organisationnelle (facultatif)",
+      "ca": "Autorité de certification",
+      "selectCa": "Sélectionnez une AC",
+      "systemPassword": "Mot de passe généré par le système",
+      "enterPassword": "Saisissez le mot de passe",
+      "renewMethod": "Méthode de renouvellement du certificat",
+      "renewNone": "Aucune",
+      "renewRemind": "Rappeler",
+      "renewRenew": "Renouveler",
+      "renewAndNotify": "Renouveler et notifier",
+      "notifyUser": "Notifier l’utilisateur",
+      "create": "Créer le certificat"
+    },
+    "revokeModal": {
+      "title": "Révoquer le certificat",
+      "confirm": "Voulez-vous vraiment révoquer le certificat {name} ?",
+      "revoke": "Révoquer"
+    },
+    "deleteModal": {
+      "title": "Supprimer le certificat",
+      "confirm": "Voulez-vous vraiment supprimer le certificat {name} ?",
+      "disclaimer": "Avertissement : la suppression du certificat ne le révoque pas, il reste donc valide jusqu’à son expiration. Révoquez-le d’abord s’il ne doit plus être considéré comme fiable. Un certificat révoqué reste dans la CRL/KRL après sa suppression."
+    },
+    "issuerRevoked": "Émetteur révoqué",
+    "renewalFailed": "Échec du renouvellement automatique : {error}"
+  },
   "ca": {
     "title": "Autorités de certification",
     "crl": "CRL",
@@ -49,14 +172,147 @@
       "revoke": "Révoquer"
     }
   },
-  "settings": {
-    "common": {
-      "clientEmailSan": "Inclure l’e-mail de l’utilisateur dans les certificats client",
-      "clientEmailSanHelp": "Ajoute l’adresse e-mail du propriétaire comme entrée SAN. S’applique aux nouveaux certificats ; les renouvellements conservent le choix du certificat d’origine."
+  "users": {
+    "title": "Utilisateurs",
+    "colRole": "Rôle",
+    "createUser": "Créer un utilisateur",
+    "createModal": {
+      "title": "Créer un utilisateur",
+      "role": "Rôle",
+      "create": "Créer l’utilisateur"
+    },
+    "deleteModal": {
+      "title": "Supprimer l’utilisateur",
+      "confirm": "Voulez-vous vraiment supprimer l’utilisateur {name} ?",
+      "disclaimer": "Avertissement : la suppression de l’utilisateur supprime également ses certificats. Les certificats non révoqués restent valides jusqu’à leur expiration, les certificats révoqués restent dans la CRL/KRL."
     }
   },
-  "overview": {
-    "issuerRevoked": "Émetteur révoqué",
-    "renewalFailed": "Échec du renouvellement automatique : {error}"
+  "settings": {
+    "title": "Paramètres",
+    "common": {
+      "heading": "Général",
+      "passwordEnabled": "Connexion par mot de passe activée",
+      "vaultlsUrl": "URL de VaulTLS",
+      "passwordRule": "Règles du mot de passe PKCS12",
+      "passwordRuleOptional": "Facultatif",
+      "passwordRuleRequired": "Obligatoire",
+      "passwordRuleSystem": "Généré par le système",
+      "crlValidity": "Validité de la CRL",
+      "crlHours": "Heure(s)",
+      "crlDays": "Jour(s)",
+      "crlWeeks": "Semaine(s)",
+      "defaultLanguage": "Langue par défaut",
+      "clientEmailSan": "Inclure l’e-mail de l’utilisateur dans les certificats client",
+      "clientEmailSanHelp": "Ajoute l’adresse e-mail du propriétaire comme entrée SAN. S’applique aux nouveaux certificats ; les renouvellements conservent le choix du certificat d’origine."
+    },
+    "mail": {
+      "heading": "E-mail",
+      "smtpHost": "Hôte SMTP",
+      "port": "Port",
+      "encryption": "Chiffrement",
+      "encryptionNone": "Aucun",
+      "encryptionTls": "TLS",
+      "encryptionStarttls": "STARTTLS",
+      "from": "Expéditeur"
+    },
+    "oidc": {
+      "heading": "OIDC",
+      "clientId": "ID client",
+      "clientSecret": "Secret client",
+      "authUrl": "URL d’autorisation",
+      "callbackUrl": "URL de rappel",
+      "skipEmailVerification": "Lier les comptes par e-mail non vérifié",
+      "skipEmailVerificationHint": "N’activez cette option que si votre fournisseur OIDC n’envoie pas la revendication email_verified et que les utilisateurs ne peuvent pas choisir leur propre adresse e-mail. Sinon, toute personne capable de définir une adresse e-mail chez le fournisseur peut prendre le contrôle du compte VaulTLS correspondant."
+    },
+    "user": {
+      "heading": "Utilisateur",
+      "changePassword": "Changer le mot de passe",
+      "oldPassword": "Ancien mot de passe",
+      "newPassword": "Nouveau mot de passe",
+      "confirmPassword": "Confirmer le nouveau mot de passe",
+      "profile": "Profil"
+    },
+    "acme": {
+      "heading": "ACME",
+      "serverEnabled": "Serveur ACME activé",
+      "notifyIssuance": "Notifier les administrateurs lors de l’émission d’un nouveau certificat ACME",
+      "dnsResolver": "Résolveur DNS",
+      "dnsResolverPlaceholder": "Résolveur par défaut du système",
+      "dnsResolverHelp": "Résolveur DNS utilisé pour la validation des défis DNS-01. Laissez vide pour utiliser le résolveur par défaut du système. Formats pris en charge :",
+      "acceptInvalidCerts": "Accepter les certificats invalides pour DoH",
+      "dnsFormatUdp": "UDP simple",
+      "dnsFormatHttps": "DNS-over-HTTPS",
+      "dnsFormatTls": "DNS-over-TLS",
+      "rateLimitEnabled": "Activer la limitation du nombre de commandes",
+      "rateLimit": "Nombre maximal de commandes par compte sur 24 heures",
+      "optionallyAppend": "(ajoutez éventuellement {hostname} pour la vérification TLS)"
+    },
+    "savedSuccessfully": "Paramètres enregistrés"
+  },
+  "acme": {
+    "title": "Comptes ACME",
+    "ordersTitle": "Commandes ACME",
+    "hideDeactivated": "Masquer les comptes désactivés",
+    "colId": "ID",
+    "colAllowedDomains": "Domaines autorisés",
+    "colStatus": "Statut",
+    "colValidation": "Validation",
+    "colCreated": "Créé",
+    "colAccount": "Compte",
+    "colDomains": "Domaines",
+    "colExpires": "Expire",
+    "colCertId": "ID du certificat",
+    "colClientIp": "IP du client",
+    "colError": "Erreur",
+    "noOrders": "Aucune commande pour le moment.",
+    "autoValidateTitle": "La validation des défis est ignorée pour ce compte",
+    "http01ValidateTitle": "La validation des défis HTTP-01 et DNS-01 est appliquée",
+    "edit": "Modifier",
+    "deactivate": "Désactiver",
+    "createAccount": "Créer un compte ACME",
+    "loadingAccounts": "Chargement des comptes ACME...",
+    "autoApproved": "Approuvé automatiquement",
+    "valid": "Valide",
+    "deactivated": "Désactivé",
+    "pending": "En attente",
+    "createModal": {
+      "title": "Créer un compte ACME",
+      "namePlaceholder": "Saisissez le nom du compte",
+      "allowedDomains": "Domaines autorisés",
+      "domainPlaceholder": "p. ex. *.example.com ou api.internal",
+      "addDomain": "Ajouter",
+      "noDomainsAdded": "Aucun domaine ajouté pour le moment.",
+      "selectCa": "Sélectionnez une AC",
+      "autoValidate": "Valider automatiquement les défis",
+      "autoValidateHelp": "Lorsque cette option est activée, la validation des défis (HTTP-01 et DNS-01) est ignorée. La liste des domaines autorisés ci-dessus devient alors le seul contrôle d’accès pour l’émission des certificats.",
+      "create": "Créer le compte"
+    },
+    "credentialsModal": {
+      "title": "Compte créé avec succès !",
+      "hmacWarning": "Enregistrez la clé HMAC maintenant, elle ne sera plus affichée.",
+      "eabKeyId": "ID de clé EAB",
+      "eabHmacKey": "Clé HMAC EAB",
+      "copy": "Copier",
+      "exampleUsage": "Exemple d’utilisation",
+      "dns01Examples": "Exemples DNS-01",
+      "close": "Fermer"
+    },
+    "editModal": {
+      "title": "Modifier le compte ACME",
+      "namePlaceholder": "Saisissez le nom du compte",
+      "selectCa": "Sélectionnez une AC",
+      "allowedDomains": "Domaines autorisés",
+      "domainPlaceholder": "p. ex. *.example.com ou api.internal",
+      "addDomain": "Ajouter",
+      "noDomainsAdded": "Aucun domaine ajouté pour le moment.",
+      "autoValidate": "Valider automatiquement les défis",
+      "autoValidateHelp": "Lorsque cette option est activée, la validation des défis (HTTP-01 et DNS-01) est ignorée. La liste des domaines autorisés devient alors le seul contrôle d’accès pour l’émission des certificats.",
+      "saving": "Enregistrement..."
+    },
+    "deactivateModal": {
+      "title": "Désactiver le compte ACME",
+      "confirm": "Voulez-vous vraiment désactiver le compte ACME {name} ? Ce compte ne pourra plus émettre de certificats.",
+      "deactivate": "Désactiver"
+    }
   }
 }
