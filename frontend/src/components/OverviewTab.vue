@@ -248,34 +248,6 @@
                   :placeholder="$t('overview.generateModal.enterOU')"
               />
             </div>
-            <div class="mb-3" v-if="certReq.cert_type == CertificateType.TLSServer || certReq.cert_type == CertificateType.SSHClient || certReq.cert_type == CertificateType.SSHServer">
-              <label class="form-label" v-if="certReq.cert_type == CertificateType.TLSServer">{{ $t('overview.generateModal.dnsNames') }}</label>
-              <label class="form-label" v-if="certReq.cert_type == CertificateType.SSHClient || certReq.cert_type == CertificateType.SSHServer">{{ $t('overview.generateModal.principals') }}</label>
-              <div v-for="(_, index) in certReq.usage_limit" :key="index" class="input-group mb-2">
-                <input
-                    type="text"
-                    class="form-control"
-                    v-model="certReq.usage_limit[index]"
-                    :placeholder="$t('overview.generateModal.usagePlaceholder', { n: index + 1 })"
-                />
-                <button
-                    v-if="index === certReq.usage_limit.length - 1"
-                    type="button"
-                    class="btn btn-outline-secondary"
-                    @click="addUsageField"
-                >
-                  +
-                </button>
-                <button
-                    v-if="certReq.usage_limit.length > 1"
-                    type="button"
-                    class="btn btn-outline-danger"
-                    @click="removeUsageField(index)"
-                >
-                  −
-                </button>
-              </div>
-            </div>
             <div class="mb-3">
               <label for="userId" class="form-label">{{ $t('overview.generateModal.user') }}</label>
               <select
@@ -388,6 +360,34 @@
                   <option :value="CertificateType.SSHClient">{{ $t('overview.generateModal.sshClient') }}</option>
                   <option :value="CertificateType.SSHServer">{{ $t('overview.generateModal.sshServer') }}</option>
                 </select>
+              </div>
+              <div class="mb-3" v-if="certReq.cert_type == CertificateType.TLSServer || certReq.cert_type == CertificateType.SSHClient || certReq.cert_type == CertificateType.SSHServer">
+                <label class="form-label" v-if="certReq.cert_type == CertificateType.TLSServer">{{ $t('overview.generateModal.dnsNames') }}</label>
+                <label class="form-label" v-if="certReq.cert_type == CertificateType.SSHClient || certReq.cert_type == CertificateType.SSHServer">{{ $t('overview.generateModal.principals') }}</label>
+                <div v-for="(_, index) in certReq.usage_limit" :key="index" class="input-group mb-2">
+                  <input
+                      type="text"
+                      class="form-control"
+                      v-model="certReq.usage_limit[index]"
+                      :placeholder="$t('overview.generateModal.usagePlaceholder', { n: index + 1 })"
+                  />
+                  <button
+                      v-if="index === certReq.usage_limit.length - 1"
+                      type="button"
+                      class="btn btn-outline-secondary"
+                      @click="addUsageField"
+                  >
+                    +
+                  </button>
+                  <button
+                      v-if="certReq.usage_limit.length > 1"
+                      type="button"
+                      class="btn btn-outline-danger"
+                      @click="removeUsageField(index)"
+                  >
+                    −
+                  </button>
+                </div>
               </div>
               <div class="mb-3">
                 <label for="renewMethod" class="form-label">{{ $t('overview.generateModal.renewMethod') }}</label>
