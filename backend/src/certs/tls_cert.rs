@@ -1,4 +1,5 @@
 use std::{cmp, env};
+use std::net::IpAddr;
 use anyhow::anyhow;
 use anyhow::Result;
 use openssl::asn1::{Asn1Integer, Asn1Time};
@@ -107,9 +108,14 @@ impl TLSCertificateBuilder {
         Ok(self)
     }
 
-    pub fn set_dns_san(mut self, dns_names: &Vec<String>) -> Result<Self> {
-        for dns in dns_names {
-            self.params.subject_alt_names.push(SanType::DnsName(Ia5String::try_from(dns.clone())?));
+    /// Entries that parse as an IPv4 or IPv6 address become IP SANs, all others DNS SANs.
+    pub fn set_san_names(mut self, names: &Vec<String>) -> Result<Self> {
+        for name in names {
+            let san = match name.parse::<IpAddr>() {
+                Ok(ip) => SanType::IpAddress(ip),
+                Err(_) => SanType::DnsName(Ia5String::try_from(name.clone())?),
+            };
+            self.params.subject_alt_names.push(san);
         }
         Ok(self)
     }
@@ -382,11 +388,19 @@ pub(crate) fn extract_pkcs12_serial_number(pkcs12: &[u8], password: &str) -> Res
     Ok(inner.serial_number().to_bn()?.to_vec())
 }
 
-/// Extract DNS names stored in X509 certificate
-pub(crate) fn get_dns_names(cert: &Certificate) -> Result<Vec<String>, anyhow::Error> {
+/// Returns the DNS and IP SAN entries of a certificate, in the format `set_san_names` accepts.
+pub(crate) fn get_san_names(cert: &Certificate) -> Result<Vec<String>, anyhow::Error> {
     Ok(get_san_entries(cert)?
         .iter()
-        .filter_map(|name| name.dnsname().map(|s| s.to_string()))
+        .filter_map(|name| {
+            if let Some(dns) = name.dnsname() {
+                return Some(dns.to_string());
+            }
+            match name.ipaddress()? {
+                &[a, b, c, d] => Some(IpAddr::from([a, b, c, d]).to_string()),
+                bytes => <[u8; 16]>::try_from(bytes).ok().map(|b| IpAddr::from(b).to_string()),
+            }
+        })
         .collect())
 }
 
