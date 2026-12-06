@@ -72,8 +72,9 @@ impl OidcAuth {
         Ok((auth_url, pkce_verifier, nonce))
     }
 
-    /// Verify the callback code, which the client received from OIDC provider
-    pub(crate) async fn verify_auth_code(&mut self, code: String, pkce: PkceCodeVerifier, nonce: Nonce) -> anyhow::Result<User> {
+    /// Verify the callback code, which the client received from OIDC provider.
+    /// Also returns whether the provider asserted that the email address is verified.
+    pub(crate) async fn verify_auth_code(&mut self, code: String, pkce: PkceCodeVerifier, nonce: Nonce) -> anyhow::Result<(User, bool)> {
         let auth_code = AuthorizationCode::new(code.clone());
 
         let client = CoreClient::from_provider_metadata(
@@ -119,6 +120,7 @@ impl OidcAuth {
         // Use claims from userinfo instead
         let oidc_id = userinfo.subject();
         let Some(user_email) = userinfo.email().map(|email| email.to_string()) else { return Err(anyhow!("No user email")) };
+        let email_verified = userinfo.email_verified().unwrap_or(false);
 
         let user_name = if let Some(name) = userinfo.preferred_username() {
             name.to_string()
@@ -147,13 +149,14 @@ impl OidcAuth {
             }
         };
 
-        Ok(User{
+        let user = User{
             id: -1,
             name: user_name,
             email: user_email,
             password_hash: None,
             oidc_id: Some(oidc_id.to_string()),
             role: UserRole::User
-        })
+        };
+        Ok((user, email_verified))
     }
 }

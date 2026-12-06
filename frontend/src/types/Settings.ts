@@ -30,6 +30,7 @@ export interface Settings {
         secret: string,
         auth_url: string,
         callback_url: string;
+        skip_email_verification: boolean;
     };
     acme: {
         enabled: boolean;

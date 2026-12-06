@@ -568,10 +568,10 @@ impl VaulTLSDB {
     /// Register a user with an OIDC ID:
     /// If the user does not exist, a new user is created.
     /// If the user already exists and has matching OIDC ID, nothing is done.
-    /// If the user already exists but has no OIDC ID, the OIDC ID is added.
+    /// If the user already exists but has no OIDC ID, the OIDC ID is added if `link_by_email` is set.
     /// If the user already exists but has a different OIDC ID, an error is returned.
     /// The function adds the user id and role to the User struct
-    pub(crate) async fn register_oidc_user(&self, mut user: User) -> Result<User> {
+    pub(crate) async fn register_oidc_user(&self, mut user: User, link_by_email: bool) -> Result<User> {
         db_do!(self.pool, |conn: &Connection| {
             let existing_oidc_user_option: Option<(i64, UserRole)> = conn.query_row(
                 "SELECT id, role FROM users WHERE oidc_id=?1",
@@ -601,6 +601,9 @@ impl VaulTLSDB {
                     if existing_local_user_option.1.is_some() {
                         warn!("OIDC user matched with local account but has different OIDC ID already");
                         Err(anyhow!("OIDC Subject ID mismatch"))
+                    } else if !link_by_email {
+                        warn!("OIDC user matched with local account, but the OIDC provider did not verify the email");
+                        Err(anyhow!("OIDC email is not verified"))
                     } else {
                         debug!("Adding OIDC_ID {:?} to local account {:?}", user.oidc_id, existing_local_user_option.0);
                         conn.execute(

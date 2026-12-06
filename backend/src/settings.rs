@@ -276,7 +276,10 @@ pub(crate) struct OIDC {
     pub(crate) auth_url: String,
     pub(crate) callback_url: String,
     #[serde(skip)]
-    pub(crate) additional_audiences: Vec<String>
+    pub(crate) additional_audiences: Vec<String>,
+    /// Link OIDC logins to existing accounts by email even if the provider does not mark it as verified
+    #[serde(default)]
+    pub(crate) skip_email_verification: bool,
 }
 
 impl OIDC {
@@ -293,7 +296,8 @@ impl OIDC {
             let auth_url = env::var("VAULTLS_OIDC_AUTH_URL")?;
             let callback_url = env::var("VAULTLS_OIDC_CALLBACK_URL")?;
             let additional_audiences = helper::env_var_vec("VAULTLS_OIDC_ADDITIONAL_AUDIENCES");
-            Ok(OIDC{ id, secret, auth_url, callback_url, additional_audiences})
+            let skip_email_verification = env::var("VAULTLS_OIDC_SKIP_EMAIL_VERIFICATION").is_ok_and(|v| v == "true");
+            Ok(OIDC{ id, secret, auth_url, callback_url, additional_audiences, skip_email_verification})
         };
 
         if let Ok(oidc_env) = get_env() {

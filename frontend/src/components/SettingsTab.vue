@@ -196,6 +196,19 @@
                 class="form-control"
             />
           </div>
+          <div class="mb-3 form-check form-switch">
+            <input
+                type="checkbox"
+                class="form-check-input"
+                id="oidc-skip-email-verification"
+                v-model="settings.oidc.skip_email_verification"
+                role="switch"
+            />
+            <label class="form-check-label" for="oidc-skip-email-verification">
+              {{ $t('settings.oidc.skipEmailVerification') }}
+            </label>
+            <div class="form-text">{{ $t('settings.oidc.skipEmailVerificationHint') }}</div>
+          </div>
         </div>
       </div>
 

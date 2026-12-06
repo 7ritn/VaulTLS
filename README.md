@@ -82,6 +82,10 @@ To specify additional trusted audiences, specify them in a comma-separated list 
 `VAULTLS_OIDC_ADDITIONAL_AUDIENCES` env variable or in the settings file. Configuration
 via web UI is not possible.
 
+An OIDC login is only linked to an existing VaulTLS user with the same e-mail if the provider marks the e-mail as verified
+(`email_verified` claim). If your provider does not send this claim and users cannot choose their own e-mail there, you can
+skip this check in the settings or with `VAULTLS_OIDC_SKIP_EMAIL_VERIFICATION=true`.
+
 ### Container Secrets
 Certain environment variables can be container secrets instead of regular variables.
 VaulTLS will try to read secrets from `/run/secrets/<ENV_NAME>`, if you want to specify a different path, you can do so in the environmental variable.
@@ -92,7 +96,7 @@ The following variables support secrets:
 
 ## Usage
 During the first setup a TLS Certificate Authority is automatically created. If OIDC is configured, no password needs to be set.
-Users can either log in via password or OIDC. If a user first logs in via OIDC, their e-mail is matched with all VaulTLS users and linked.
+Users can either log in via password or OIDC. If a user first logs in via OIDC, their verified e-mail is matched with all VaulTLS users and linked.
 If no user is found, a new one is created.
 
 Users can only see certificates created for them. Only admins can create new certificates.
