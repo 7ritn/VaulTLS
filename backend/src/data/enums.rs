@@ -176,8 +176,10 @@ impl From<String> for DataFormat {
 #[derive(Serialize_repr, Deserialize_repr, JsonSchema, TryFromPrimitive, Clone, Debug, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum KeyAlgorithm {
-    #[default]
     EcdsaP256 = 0,
+    // Chrome stops trusting P-256 CA keys on 2027-03-15, which may also cover private roots:
+    // https://blog.google/security/keeping-https-connections-safe-in-chrome/
+    #[default]
     EcdsaP384 = 1,
 }
 

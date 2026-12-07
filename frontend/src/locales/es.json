@@ -1,7 +1,9 @@
 {
   "common": {
     "keyAlgorithm": "Algoritmo de clave",
-    "keyAlgorithmDefault": "Predeterminado (igual que la CA emisora, P-256 para CA raíz)",
+    "keyAlgorithmDefault": "Predeterminado (igual que la CA emisora)",
+    "p256CaWarning": "Chrome dejará de confiar en claves de CA (públicas) que usen ECDSA P-256 el 15 de marzo de 2027. Use P-384 a menos que sus clientes no lo admitan.",
+    "p256CaWarningLink": "Anuncio de Chrome",
     "cancel": "Cancelar",
     "delete": "Eliminar",
     "save": "Guardar",
@@ -147,6 +149,7 @@
     },
     "createModal": {
       "title": "Crear nueva autoridad de certificación",
+      "keyAlgorithmDefault": "Predeterminado (P-384)",
       "advanced": "Avanzado",
       "caName": "Nombre de CA (CN)",
       "caType": "Tipo de CA",

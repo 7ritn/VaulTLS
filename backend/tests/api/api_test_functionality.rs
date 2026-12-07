@@ -1389,7 +1389,8 @@ fn key_algorithm_ca_request(name: &str, key_algorithm: Option<KeyAlgorithm>) -> 
 
 #[tokio::test]
 async fn test_p384_root_ca_issues_p384_certificates() -> Result<()> {
-    let client = VaulTLSClient::new_authenticated_with_key_algorithm(KeyAlgorithm::EcdsaP384).await;
+    // The setup root defaults to P-384
+    let client = VaulTLSClient::new_authenticated().await;
 
     // Certificates without an explicit key algorithm inherit P-384 from the CA
     client.create_client_cert(None, Some(TEST_PASSWORD.to_string()), None).await?;
@@ -1406,27 +1407,32 @@ async fn test_p384_root_ca_issues_p384_certificates() -> Result<()> {
     assert_eq!(curve_of(&leaf), Nid::SECP384R1);
     assert_eq!(leaf.signature_algorithm().object().nid(), Nid::ECDSA_WITH_SHA384);
 
+    let (status, intermediate_id) = client.create_ca(&key_algorithm_ca_request("Intermediate", None)).await?;
+    assert_eq!(status, Status::Ok);
+    let intermediate = X509::from_pem(&client.download_cert(&format!("ca/{}", intermediate_id.unwrap())).await?)?;
+    assert_eq!(intermediate.signature_algorithm().object().nid(), Nid::ECDSA_WITH_SHA384);
+    assert!(intermediate.verify(ca.public_key()?.as_ref())?);
+
     establish_tls_connection(&ca_pem, &client_p12, &server_p12, None).await
 }
 
 #[tokio::test]
 async fn test_intermediate_ca_key_algorithm() -> Result<()> {
-    let client = VaulTLSClient::new_authenticated_with_key_algorithm(KeyAlgorithm::EcdsaP384).await;
+    let client = VaulTLSClient::new_authenticated_with_key_algorithm(KeyAlgorithm::EcdsaP256).await;
 
-    let (status, inherited_id) = client.create_ca(&key_algorithm_ca_request("Inherited Intermediate", None)).await?;
+    let (status, default_id) = client.create_ca(&key_algorithm_ca_request("Default Intermediate", None)).await?;
     assert_eq!(status, Status::Ok);
     let (status, p256_id) = client.create_ca(&key_algorithm_ca_request("P-256 Intermediate", Some(KeyAlgorithm::EcdsaP256))).await?;
     assert_eq!(status, Status::Ok);
 
     let root = X509::from_pem(&client.download_cert("ca/1").await?)?;
-    let inherited_ca = X509::from_pem(&client.download_cert(&format!("ca/{}", inherited_id.unwrap())).await?)?;
+    let default_ca = X509::from_pem(&client.download_cert(&format!("ca/{}", default_id.unwrap())).await?)?;
     let p256_ca = X509::from_pem(&client.download_cert(&format!("ca/{}", p256_id.unwrap())).await?)?;
-    // Without a key algorithm, an intermediate inherits P-384 from the root
-    assert_eq!(curve_of(&inherited_ca), Nid::SECP384R1);
+    assert_eq!(curve_of(&default_ca), Nid::SECP384R1);
     assert_eq!(curve_of(&p256_ca), Nid::X9_62_PRIME256V1);
-    // Both are signed by the P-384 root with SHA-384
-    assert_eq!(p256_ca.signature_algorithm().object().nid(), Nid::ECDSA_WITH_SHA384);
-    assert!(p256_ca.verify(root.public_key()?.as_ref())?);
+    // The digest follows the P-256 issuer, not the P-384 subject key
+    assert_eq!(default_ca.signature_algorithm().object().nid(), Nid::ECDSA_WITH_SHA256);
+    assert!(default_ca.verify(root.public_key()?.as_ref())?);
 
     // A leaf under the P-256 intermediate inherits P-256
     let cert = client.create_client_cert(None, Some(TEST_PASSWORD.to_string()), p256_id).await?;
@@ -1442,7 +1448,7 @@ async fn test_intermediate_ca_key_algorithm() -> Result<()> {
 async fn test_client_cert_key_algorithm_kept_on_renewal() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
 
-    // P-384 certificate under the default P-256 CA, expiring so it gets renewed
+    // P-256 certificate under the default P-384 CA, expiring so it gets renewed
     let cert_req = CreateUserCertificateRequest {
         cert_name: TEST_CLIENT_CERT_NAME.into(),
         validity_duration: Some(1),
@@ -1455,7 +1461,7 @@ async fn test_client_cert_key_algorithm_kept_on_renewal() -> Result<()> {
         usage_limit: None,
         renew_method: Some(CertificateRenewMethod::Renew),
         ca_id: Some(1),
-        key_algorithm: Some(KeyAlgorithm::EcdsaP384),
+        key_algorithm: Some(KeyAlgorithm::EcdsaP256),
     };
     let response = client
         .post("/certificates")
@@ -1467,14 +1473,14 @@ async fn test_client_cert_key_algorithm_kept_on_renewal() -> Result<()> {
     let old_cert: Certificate = serde_json::from_str(&response.into_string().await.unwrap())?;
 
     let old_leaf = p12_leaf(&client.download_cert(&old_cert.id.to_string()).await?)?;
-    assert_eq!(curve_of(&old_leaf), Nid::SECP384R1);
-    assert_eq!(old_leaf.signature_algorithm().object().nid(), Nid::ECDSA_WITH_SHA256);
+    assert_eq!(curve_of(&old_leaf), Nid::X9_62_PRIME256V1);
+    assert_eq!(old_leaf.signature_algorithm().object().nid(), Nid::ECDSA_WITH_SHA384);
 
     client.run_expiry_check().await;
     let certs = client.get_certificates().await?;
     let new_cert = certs.iter().find(|c| c.id != old_cert.id).expect("certificate must be renewed");
     let new_leaf = p12_leaf(&client.download_cert(&new_cert.id.to_string()).await?)?;
-    assert_eq!(curve_of(&new_leaf), Nid::SECP384R1);
+    assert_eq!(curve_of(&new_leaf), Nid::X9_62_PRIME256V1);
 
     Ok(())
 }
