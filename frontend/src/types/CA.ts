@@ -25,7 +25,7 @@ export interface CARequirements {
     validity_unit?: ValidityUnit;       // Validity unit (hours, days, months, years)
     parent_id?: number;                 // Parent CA identifier, when creating an intermediate CA
     predecessor_id?: number;            // CA that the new CA succeeds, renewals of its certificates move to the new CA
-    key_algorithm?: KeyAlgorithm;       // Key algorithm; defaults to the parent CA's, or P-256 for root CAs
+    key_algorithm?: KeyAlgorithm;       // Defaults to P-384, not inherited from the parent
 }
 
 export enum DataFormat {

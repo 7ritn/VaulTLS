@@ -377,10 +377,9 @@ async fn validate_predecessor_ca(db: &VaulTLSDB, predecessor_id: i64, ca: &CA) -
     Ok(())
 }
 
-/// Key algorithm for a new key: the requested one, else the issuer's, else the default (P-256).
-fn resolve_key_algorithm(requested: Option<KeyAlgorithm>, issuer: Option<&CA>) -> KeyAlgorithm {
+fn resolve_key_algorithm(requested: Option<KeyAlgorithm>, issuer: &CA) -> KeyAlgorithm {
     requested
-        .or_else(|| issuer.and_then(|ca| KeyAlgorithm::from_cert_der(&ca.cert).ok()))
+        .or_else(|| KeyAlgorithm::from_cert_der(&issuer.cert).ok())
         .unwrap_or_default()
 }
 
@@ -542,7 +541,8 @@ pub(crate) async fn create_ca(
             };
 
             let mut builder = TLSCertificateBuilder::new()?
-                .set_key_algorithm(resolve_key_algorithm(payload.key_algorithm, parent.as_ref()))?
+                // Not inherited from the parent, so new CAs under a P-256 chain move to P-384
+                .set_key_algorithm(payload.key_algorithm.unwrap_or_default())?
                 .set_name(payload.ca_name.clone())?
                 .set_valid_until(cert_validity, cert_validity_unit)?;
 
@@ -730,7 +730,7 @@ async fn build_tls_cert(
     is_client: bool,
 ) -> Result<Certificate, ApiError> {
     let mut cert_builder = TLSCertificateBuilder::new()?
-        .set_key_algorithm(resolve_key_algorithm(payload.key_algorithm, Some(&ca)))?
+        .set_key_algorithm(resolve_key_algorithm(payload.key_algorithm, &ca))?
         .set_name(payload.cert_name.clone())?
         .set_valid_until(validity_duration, validity_unit)?
         .set_renew_method(payload.renew_method.unwrap_or_default())?

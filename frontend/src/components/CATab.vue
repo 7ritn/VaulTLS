@@ -243,10 +243,14 @@
               <div class="mb-3" v-if="caReq.ca_type === CAType.TLS">
                 <label for="caKeyAlgorithm" class="form-label">{{ $t('common.keyAlgorithm') }}</label>
                 <select id="caKeyAlgorithm" v-model="caReq.key_algorithm" class="form-select">
-                  <option :value="undefined">{{ $t('common.keyAlgorithmDefault') }}</option>
+                  <option :value="undefined">{{ $t('ca.createModal.keyAlgorithmDefault') }}</option>
                   <option :value="KeyAlgorithm.EcdsaP256">ECDSA P-256</option>
                   <option :value="KeyAlgorithm.EcdsaP384">ECDSA P-384</option>
                 </select>
+                <div v-if="caReq.key_algorithm === KeyAlgorithm.EcdsaP256" class="alert alert-warning mt-2 mb-0">
+                  {{ $t('common.p256CaWarning') }}
+                  <a :href="P256_CA_ADVISORY_URL" target="_blank" rel="noopener noreferrer" class="alert-link">{{ $t('common.p256CaWarningLink') }}</a>
+                </div>
               </div>
             </div>
             <div v-if="caWouldOutliveParent" class="alert alert-warning">
@@ -429,7 +433,7 @@ import {useCAStore} from '@/stores/cas';
 import {type CA, type CARequirements, CAType, DataFormat, type ImportCARequest} from '@/types/CA';
 import {useAuthStore} from '@/stores/auth';
 import {ValidityUnit} from "@/types/ValidityUnit.ts";
-import {KeyAlgorithm} from "@/types/KeyAlgorithm.ts";
+import {KeyAlgorithm, P256_CA_ADVISORY_URL} from "@/types/KeyAlgorithm.ts";
 
 // stores
 const caStore = useCAStore();

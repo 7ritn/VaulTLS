@@ -1,7 +1,9 @@
 {
   "common": {
     "keyAlgorithm": "Key algorithm",
-    "keyAlgorithmDefault": "Default (same as issuing CA, P-256 for root CAs)",
+    "keyAlgorithmDefault": "Default (same as issuing CA)",
+    "p256CaWarning": "Chrome will stop trusting (public) CA keys that use ECDSA P-256 on March 15, 2027. Use P-384 unless your clients cannot handle it.",
+    "p256CaWarningLink": "Chrome announcement",
     "cancel": "Cancel",
     "delete": "Delete",
     "save": "Save",
@@ -148,6 +150,7 @@
     },
     "createModal": {
       "title": "Create New Certificate Authority",
+      "keyAlgorithmDefault": "Default (P-384)",
       "advanced": "Advanced",
       "caName": "CA Name (CN)",
       "caType": "CA Type",
