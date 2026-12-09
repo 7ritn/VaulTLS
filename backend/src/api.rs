@@ -18,7 +18,7 @@ use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, 
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
 use crate::constants::VAULTLS_VERSION;
-use crate::data::api::{CallbackQuery, ChangePasswordRequest, CreateCARequest, CreateUserCertificateRequest, CreateUserRequest, DownloadResponse, ImportCARequest, ImportUserCertificateRequest, IsSetupResponse, LoginRequest, SetCAPredecessorRequest, SetupRequest};
+use crate::data::api::{CallbackQuery, CertificatePassword, ChangePasswordRequest, CreateCARequest, CreateUserCertificateRequest, CreateUserRequest, DownloadResponse, ImportCARequest, ImportUserCertificateRequest, IsSetupResponse, LoginRequest, SetCAPredecessorRequest, SetupRequest};
 use crate::data::enums::{CAType, CertificateType, DataFormat, KeyAlgorithm, PasswordRule, TimespanUnit, UserRole};
 use crate::data::error::ApiError;
 use crate::data::objects::{AppState, Name, User};
@@ -861,10 +861,10 @@ pub(crate) async fn fetch_certificate_password(
     state: &State<AppState>,
     id: i64,
     authentication: Authenticated
-) -> Result<Json<String>, ApiError> {
+) -> Result<CertificatePassword, ApiError> {
     let (user_id, password) = state.db.get_user_cert_password(id).await?;
     if user_id != authentication.claims.id && authentication.claims.role != UserRole::Admin { return Err(ApiError::Forbidden(None)) }
-    Ok(Json(password))
+    Ok(CertificatePassword(password))
 }
 
 #[openapi(tag = "Certificates")]

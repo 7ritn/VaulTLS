@@ -2,6 +2,7 @@ use std::io::Cursor;
 use rocket::{FromForm, Request, Response};
 use rocket::http::{ContentType, Header, Status};
 use rocket::response::Responder;
+use rocket::serde::json::Json;
 use rocket::serde::{Deserialize, Serialize};
 use rocket_okapi::r#gen::OpenApiGenerator;
 use rocket_okapi::okapi::schemars;
@@ -79,6 +80,22 @@ pub struct CreateUserCertificateRequest {
     pub renew_method: Option<CertificateRenewMethod>,
     pub ca_id: Option<i64>,
     pub key_algorithm: Option<KeyAlgorithm>,
+}
+
+pub(crate) struct CertificatePassword(pub(crate) String);
+
+impl<'r> Responder<'r, 'static> for CertificatePassword {
+    fn respond_to(self, req: &'r Request<'_>) -> rocket::response::Result<'static> {
+        let mut response = Json(self.0).respond_to(req)?;
+        response.set_raw_header("Cache-Control", "no-store");
+        Ok(response)
+    }
+}
+
+impl OpenApiResponderInner for CertificatePassword {
+    fn responses(generator: &mut OpenApiGenerator) -> Result<Responses, OpenApiError> {
+        Json::<String>::responses(generator)
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug)]
