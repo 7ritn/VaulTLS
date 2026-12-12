@@ -232,6 +232,10 @@ async fn test_fetch_password_for_client_certificate() -> Result<()> {
 
     assert_eq!(response.status(), Status::Ok);
     assert_eq!(response.content_type(), Some(ContentType::JSON));
+    assert_eq!(
+        response.headers().get_one("Cache-Control"),
+        Some("no-store")
+    );
 
     let password: String = serde_json::from_str(&response.into_string().await.unwrap())?;
     assert_eq!(password, TEST_PASSWORD);
