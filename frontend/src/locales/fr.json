@@ -1,7 +1,9 @@
 {
   "common": {
     "keyAlgorithm": "Algorithme de clé",
-    "keyAlgorithmDefault": "Par défaut (identique à l’AC émettrice, P-256 pour les AC racines)",
+    "keyAlgorithmDefault": "Par défaut (identique à l’AC émettrice)",
+    "p256CaWarning": "Chrome cessera de faire confiance aux clés d’AC (publiques) utilisant ECDSA P-256 le 15 mars 2027. Utilisez P-384, sauf si vos clients ne le prennent pas en charge.",
+    "p256CaWarningLink": "Annonce de Chrome",
     "cancel": "Annuler",
     "delete": "Supprimer",
     "save": "Enregistrer",
@@ -147,6 +149,7 @@
     },
     "createModal": {
       "title": "Créer une autorité de certification",
+      "keyAlgorithmDefault": "Par défaut (P-384)",
       "advanced": "Options avancées",
       "caName": "Nom de l’AC (CN)",
       "caType": "Type d’AC",

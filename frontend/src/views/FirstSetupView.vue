@@ -87,6 +87,10 @@
             <option :value="KeyAlgorithm.EcdsaP256">ECDSA P-256</option>
             <option :value="KeyAlgorithm.EcdsaP384">ECDSA P-384</option>
           </select>
+          <div v-if="ca_key_algorithm === KeyAlgorithm.EcdsaP256" class="alert alert-warning mt-2 mb-0">
+            {{ $t('common.p256CaWarning') }}
+            <a :href="P256_CA_ADVISORY_URL" target="_blank" rel="noopener noreferrer" class="alert-link">{{ $t('common.p256CaWarningLink') }}</a>
+          </div>
         </div>
 
         <!-- Password field is always available, but not required if OIDC is enabled -->
@@ -126,7 +130,7 @@ import { setup } from "@/api/auth.ts";
 import {useSetupStore} from "@/stores/setup.ts";
 import {hashPassword} from "@/utils/hash.ts";
 import {ValidityUnit} from "@/types/ValidityUnit.ts";
-import {KeyAlgorithm} from "@/types/KeyAlgorithm.ts";
+import {KeyAlgorithm, P256_CA_ADVISORY_URL} from "@/types/KeyAlgorithm.ts";
 
 const { t, locale } = useI18n();
 
@@ -141,7 +145,7 @@ const email = ref('');
 const ca_name = ref('');
 const ca_validity_duration = ref(10);
 const ca_validity_unit = ref(ValidityUnit.Year);
-const ca_key_algorithm = ref(KeyAlgorithm.EcdsaP256);
+const ca_key_algorithm = ref(KeyAlgorithm.EcdsaP384);
 const password = ref('');
 const errorMessage = ref('');
 
