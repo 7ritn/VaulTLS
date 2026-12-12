@@ -19,7 +19,7 @@ use crate::data::enums::CAType;
 use crate::data::objects::AppState;
 use crate::db::VaulTLSDB;
 use crate::helper::get_secret;
-use crate::migrations::{migrate_ca_storage, migrate_create_all_new_crl};
+use crate::migrations::{migrate_ca_storage, migrate_create_all_new_crl, migrate_imported_crl_revocations};
 use crate::notification::mail::Mailer;
 use crate::notification::notifier::watch_expiry;
 use crate::settings::Settings;
@@ -143,6 +143,8 @@ pub async fn create_rocket() -> Rocket<Build> {
 
     // Migrate certs
     migrate_ca_storage().expect("Failed migrating CA storage paths");
+
+    migrate_imported_crl_revocations(&db).await.expect("Failed migrating revocations of imported CRLs");
 
     // Create any missing CRLs
     let all_ca = db.get_all_ca().await.expect("Failed to retrieve all CAs");

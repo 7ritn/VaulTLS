@@ -14,7 +14,7 @@ use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
 use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
 use crate::certs::common::{get_password, save_ca, Certificate, CA};
-use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, extract_crl_number, publish_new_crl, CRL_PUBLISH_LOCK};
+use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, publish_new_crl, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
 use crate::constants::VAULTLS_VERSION;
@@ -406,27 +406,23 @@ pub(crate) async fn import_ca(
         DataFormat::DER => BASE64_STANDARD.decode(&payload.key).map_err(|e| ApiError::BadRequest(format!("Invalid base64 in key: {}", e)))?,
     };
 
-    let mut crl_number = 0;
-    let mut crl_bytes = Vec::new();
+    let mut ca = parse_ca(&cert_bytes, &key_bytes, payload.format, 0)?;
 
-    if let Some(crl_str) = &payload.crl && !crl_str.is_empty() {
-        crl_bytes = match payload.format {
-            DataFormat::PEM => crl_str.as_bytes().to_vec(),
-            DataFormat::DER => BASE64_STANDARD.decode(crl_str).map_err(|e| ApiError::BadRequest(format!("Invalid base64 in CRL: {}", e)))?,
-        };
-        debug!("Extracting CRL number from CRL");
-        match extract_crl_number(&crl_bytes, payload.format) {
-            Ok(extracted_crl_number) => {
-                info!(extracted_crl_number, "Extracted CRL number from imported CRL");
-                crl_number = extracted_crl_number;
-            }
-            Err(e) => {
-                warn!(error = e.to_string(), "Failed to extract CRL number from imported CRL");
-            }
+    let imported_crl = match &payload.crl {
+        Some(crl_str) if !crl_str.is_empty() => {
+            let crl_bytes = match payload.format {
+                DataFormat::PEM => crl_str.as_bytes().to_vec(),
+                DataFormat::DER => BASE64_STANDARD.decode(crl_str).map_err(|e| ApiError::BadRequest(format!("Invalid base64 in CRL: {}", e)))?,
+            };
+            let imported_crl = parse_imported_crl(&crl_bytes, &ca.cert)
+                .map_err(|e| ApiError::BadRequest(format!("Invalid CRL: {e}")))?;
+            info!(crl_number = imported_crl.crl_number, revoked = imported_crl.revocations.len(), "Parsed imported CRL");
+            ca.crl_number = imported_crl.crl_number;
+            Some(imported_crl)
         }
-    }
+        _ => None,
+    };
 
-    let mut ca = parse_ca(&cert_bytes, &key_bytes, payload.format, crl_number)?;
     if let Some(parent_id) = payload.parent_id {
         let parent = state.db.get_ca_by_id(parent_id).await?;
         validate_parent_ca(ca.valid_until, &parent)?;
@@ -452,8 +448,9 @@ pub(crate) async fn import_ca(
     ca = state.db.insert_ca(ca).await?;
     save_ca(&ca)?;
 
-    if payload.crl.is_some() {
-        save_crl(crl_bytes, ca.id)?;
+    if let Some(imported_crl) = imported_crl {
+        state.db.insert_crl_revocations(ca.id, imported_crl.revocations).await?;
+        save_crl(imported_crl.der, ca.id)?;
     }
 
     Ok(Json(ca.id))
