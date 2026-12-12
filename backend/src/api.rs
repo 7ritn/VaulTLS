@@ -14,7 +14,7 @@ use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
 use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
 use crate::certs::common::{get_password, save_ca, Certificate, CA};
-use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, extract_crl_number};
+use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, crl_needs_renewal, renew_crl_if_needed, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
 use crate::constants::VAULTLS_VERSION;
@@ -406,27 +406,23 @@ pub(crate) async fn import_ca(
         DataFormat::DER => BASE64_STANDARD.decode(&payload.key).map_err(|e| ApiError::BadRequest(format!("Invalid base64 in key: {}", e)))?,
     };
 
-    let mut crl_number = 0;
-    let mut crl_bytes = Vec::new();
+    let mut ca = parse_ca(&cert_bytes, &key_bytes, payload.format, 0)?;
 
-    if let Some(crl_str) = &payload.crl && !crl_str.is_empty() {
-        crl_bytes = match payload.format {
-            DataFormat::PEM => crl_str.as_bytes().to_vec(),
-            DataFormat::DER => BASE64_STANDARD.decode(crl_str).map_err(|e| ApiError::BadRequest(format!("Invalid base64 in CRL: {}", e)))?,
-        };
-        debug!("Extracting CRL number from CRL");
-        match extract_crl_number(&crl_bytes, payload.format) {
-            Ok(extracted_crl_number) => {
-                info!(extracted_crl_number, "Extracted CRL number from imported CRL");
-                crl_number = extracted_crl_number;
-            }
-            Err(e) => {
-                warn!(error = e.to_string(), "Failed to extract CRL number from imported CRL");
-            }
+    let imported_crl = match &payload.crl {
+        Some(crl_str) if !crl_str.is_empty() => {
+            let crl_bytes = match payload.format {
+                DataFormat::PEM => crl_str.as_bytes().to_vec(),
+                DataFormat::DER => BASE64_STANDARD.decode(crl_str).map_err(|e| ApiError::BadRequest(format!("Invalid base64 in CRL: {}", e)))?,
+            };
+            let imported_crl = parse_imported_crl(&crl_bytes, &ca.cert)
+                .map_err(|e| ApiError::BadRequest(format!("Invalid CRL: {e}")))?;
+            info!(crl_number = imported_crl.crl_number, revoked = imported_crl.revocations.len(), "Parsed imported CRL");
+            ca.crl_number = imported_crl.crl_number;
+            Some(imported_crl)
         }
-    }
+        _ => None,
+    };
 
-    let mut ca = parse_ca(&cert_bytes, &key_bytes, payload.format, crl_number)?;
     if let Some(parent_id) = payload.parent_id {
         let parent = state.db.get_ca_by_id(parent_id).await?;
         validate_parent_ca(ca.valid_until, &parent)?;
@@ -447,11 +443,14 @@ pub(crate) async fn import_ca(
         validate_predecessor_ca(&state.db, predecessor_id, &ca).await?;
         ca.predecessor_id = Some(predecessor_id);
     }
+    // Keeps a concurrent publish from writing a CRL for the new CA before the imported one is saved
+    let _guard = CRL_PUBLISH_LOCK.lock().await;
     ca = state.db.insert_ca(ca).await?;
     save_ca(&ca)?;
 
-    if payload.crl.is_some() {
-        save_crl(crl_bytes, ca.id)?;
+    if let Some(imported_crl) = imported_crl {
+        state.db.insert_crl_revocations(ca.id, imported_crl.revocations).await?;
+        save_crl(imported_crl.der, ca.id)?;
     }
 
     Ok(Json(ca.id))
@@ -910,6 +909,7 @@ pub(crate) async fn revoke_ca(
     id: i64,
     _authentication: AuthenticatedPrivileged
 ) -> Result<(), ApiError> {
+    let _guard = CRL_PUBLISH_LOCK.lock().await;
     let ca = state.db.get_ca_by_id(id).await.map_err(|_| ApiError::NotFound(None))?;
     let (CAType::TLS, Some(parent_id)) = (ca.ca_type, ca.parent_id) else {
         return Err(ApiError::BadRequest("Only intermediate TLS CAs can be revoked".to_string()));
@@ -959,6 +959,7 @@ async fn create_krl_params(db: &VaulTLSDB, ca: &CA) -> Result<Vec<Vec<u8>>, ApiE
 /// Revoking an already revoked certificate keeps its revocation time and publishes the list again,
 /// so a failed publish can be retried. Returns false in that case.
 pub(crate) async fn revoke_and_publish(db: &VaulTLSDB, settings: &Settings, cert: &Certificate) -> Result<bool, ApiError> {
+    let _guard = CRL_PUBLISH_LOCK.lock().await;
     let mut ca = db.get_ca_by_id(cert.ca_id).await.map_err(|_| ApiError::NotFound(None))?;
     ensure_ca_not_revoked(&ca)?;
     let newly_revoked = db.revoke_user_cert(cert.id, ca.id, cert.get_serial()?).await?;
@@ -1000,14 +1001,22 @@ pub(crate) async fn download_crl(
     id: i64,
     format: Option<DataFormat>
 ) -> Result<DownloadResponse, ApiError> {
-    let mut ca = state.db.get_ca_by_id(id).await.map_err(|_| ApiError::NotFound(None))?;
+    let ca = state.db.get_ca_by_id(id).await.map_err(|_| ApiError::NotFound(None))?;
     match ca.ca_type {
         CAType::TLS => {
             let crl_der = match retrieve_crl(id) {
-                Ok(crl_der) => crl_der,
-                Err(_) if ca.revoked_at.is_some() => return Err(ApiError::NotFound(None)),
-                Err(_) => {
-                    create_new_crl(&state.db, &state.settings, &mut ca).await?
+                Ok(crl_der) if ca.revoked_at.is_some() || !crl_needs_renewal(&crl_der, state.settings.get_crl_next_update_hours()) => crl_der,
+                _ => {
+                    let _guard = CRL_PUBLISH_LOCK.lock().await;
+                    match renew_crl_if_needed(&state.db, &state.settings, id).await {
+                        Ok(Some(crl_der)) => crl_der,
+                        Ok(None) => retrieve_crl(id).map_err(|_| ApiError::NotFound(None))?,
+                        // E.g. an imported CA whose key cannot be used for signing: serve its stored CRL
+                        Err(e) => {
+                            warn!(ca_id = id, "Could not renew CRL: {e}");
+                            retrieve_crl(id).map_err(|_| e)?
+                        }
+                    }
                 }
             };
 
@@ -1029,11 +1038,18 @@ pub(crate) async fn download_crl(
                 Ok(krl_bytes) => krl_bytes,
                 Err(_) => {
                     // Probably no certs revoked yet, need to create empty KRL
-                    let revoked_serials = create_krl_params(&state.db, &ca).await?;
-                    let krl_bytes = create_krl(&mut ca, &revoked_serials)?;
-                    state.db.increase_ca_crl_number(ca.id, ca.crl_number).await?;
-                    let _ = crate::certs::ssh_cert::save_krl(krl_bytes.clone(), id);
-                    krl_bytes
+                    let _guard = CRL_PUBLISH_LOCK.lock().await;
+                    match retrieve_krl(id) {
+                        Ok(krl_bytes) => krl_bytes,
+                        Err(_) => {
+                            let mut ca = state.db.get_ca_by_id(id).await.map_err(|_| ApiError::NotFound(None))?;
+                            let revoked_serials = create_krl_params(&state.db, &ca).await?;
+                            let krl_bytes = create_krl(&mut ca, &revoked_serials)?;
+                            crate::certs::ssh_cert::save_krl(krl_bytes.clone(), id)?;
+                            state.db.increase_ca_crl_number(ca.id, ca.crl_number).await?;
+                            krl_bytes
+                        }
+                    }
                 }
             };
             Ok(DownloadResponse::new(krl_bytes, &format!("krl-{}.krl", id)))

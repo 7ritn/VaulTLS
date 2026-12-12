@@ -1,25 +1,90 @@
-use std::borrow::Cow;
 #[cfg(feature = "test-mode")]
 use std::env::temp_dir;
 use std::fs;
+use std::time::Duration as StdDuration;
 use anyhow::anyhow;
 use rcgen::{CertificateRevocationListParams, Issuer, KeyIdMethod, KeyPair, RevocationReason, RevokedCertParams, SerialNumber};
 use time::{Duration, OffsetDateTime};
+use tokio::sync::Mutex;
+use tokio::time::{interval, MissedTickBehavior};
+use tracing::{info, warn};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::extensions::ParsedExtension;
 use x509_parser::pem::parse_x509_pem;
 use x509_parser::prelude::{CertificateRevocationList, FromDer};
 use crate::certs::common::CA;
-use crate::data::enums::{CAType, DataFormat};
+use crate::data::enums::CAType;
 use crate::data::error::ApiError;
 use crate::db::VaulTLSDB;
 use crate::settings::Settings;
 
+/// Held while a CRL/KRL is built and saved and the CRL number is bumped. Without it, concurrent publishes for
+/// the same CA could overwrite each other's list with one that misses a revocation, or reuse a CRL number.
+pub(crate) static CRL_PUBLISH_LOCK: Mutex<()> = Mutex::const_new(());
+
+const CRL_RENEWAL_CHECK_INTERVAL: StdDuration = StdDuration::from_secs(60 * 60);
+
+/// A CRL is renewed once less than half of the configured validity remains, so validators that cache
+/// it until nextUpdate always get a fresh one in time.
+pub(crate) fn crl_needs_renewal(crl_der: &[u8], crl_next_update_hours: i64) -> bool {
+    let Ok((_, crl)) = CertificateRevocationList::from_der(crl_der) else { return true };
+    let Some(next_update) = crl.next_update() else { return true };
+    let remaining_secs = next_update.timestamp() - OffsetDateTime::now_utc().unix_timestamp();
+    remaining_secs < crl_next_update_hours * 60 * 60 / 2
+}
+
+/// Must be called with `CRL_PUBLISH_LOCK` held. Fetches the CA itself so the CRL number is current.
+pub(crate) async fn renew_crl_if_needed(db: &VaulTLSDB, settings: &Settings, ca_id: i64) -> Result<Option<Vec<u8>>, ApiError> {
+    let mut ca = db.get_ca_by_id(ca_id).await.map_err(|_| ApiError::NotFound(None))?;
+    if ca.ca_type != CAType::TLS || ca.revoked_at.is_some() {
+        return Ok(None);
+    }
+    if let Ok(crl_der) = retrieve_crl(ca_id) && !crl_needs_renewal(&crl_der, settings.get_crl_next_update_hours()) {
+        return Ok(None);
+    }
+    info!(ca_id, "Renewing CRL");
+    Ok(Some(publish_new_crl(db, settings, &mut ca).await?))
+}
+
+pub(crate) async fn renew_all_crls(db: &VaulTLSDB, settings: &Settings) {
+    let cas = match db.get_all_ca().await {
+        Ok(cas) => cas,
+        Err(e) => {
+            warn!("Could not load CAs for CRL renewal: {e}");
+            return;
+        }
+    };
+    for ca in cas.into_iter().filter(|ca| ca.ca_type == CAType::TLS && ca.revoked_at.is_none()) {
+        let _guard = CRL_PUBLISH_LOCK.lock().await;
+        if let Err(e) = renew_crl_if_needed(db, settings, ca.id).await {
+            warn!(ca_id = ca.id, "Could not renew CRL: {e}");
+        }
+    }
+}
+
+pub(crate) async fn watch_crls(db: VaulTLSDB, settings: Settings) {
+    info!("Starting CRL renewal watcher.");
+    let mut ticker = interval(CRL_RENEWAL_CHECK_INTERVAL);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // The first tick fires immediately, but startup already ran a renewal
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        renew_all_crls(&db, &settings).await;
+    }
+}
+
 pub(crate) async fn create_new_crl(db: &VaulTLSDB, settings: &Settings, ca: &mut CA) -> Result<Vec<u8>, ApiError> {
+    let _guard = CRL_PUBLISH_LOCK.lock().await;
+    publish_new_crl(db, settings, ca).await
+}
+
+/// Must be called with `CRL_PUBLISH_LOCK` held, and with `ca` read after taking it so its CRL number is current.
+pub(crate) async fn publish_new_crl(db: &VaulTLSDB, settings: &Settings, ca: &mut CA) -> Result<Vec<u8>, ApiError> {
     let (revoked_params, crl_next_update_hours) = create_crl_params(db, settings, ca).await?;
     let crl_der = create_crl(ca, revoked_params, crl_next_update_hours)?;
+    save_crl(crl_der.clone(), ca.id)?;
     db.increase_ca_crl_number(ca.id, ca.crl_number).await?;
-    let _ = save_crl(crl_der.clone(), ca.id); // Ignore errors
     Ok(crl_der)
 }
 
@@ -126,26 +191,39 @@ pub(crate) fn save_crl(crl_der: Vec<u8>, ca_id: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn extract_crl_number(crl_bytes: &[u8], format: DataFormat) -> anyhow::Result<i64> {
-    let crl_der = match format {
-        DataFormat::DER => Cow::Borrowed(crl_bytes),
-        DataFormat::PEM => {
-            let (_, pem) = parse_x509_pem(crl_bytes)
-                .map_err(|e| anyhow!("Failed to parse CRL PEM: {e}"))?;
-            Cow::Owned(pem.contents)
-        }
+pub(crate) struct ImportedCrl {
+    pub(crate) der: Vec<u8>,
+    pub(crate) crl_number: i64,
+    pub(crate) revocations: Vec<(Vec<u8>, i64)>,
+}
+
+/// Renewals rebuild the CRL from the revocations table, so the entries of an imported CRL must be copied
+/// there. It is rejected unless `ca_cert_der` signed it, as its entries become the CA's revocations.
+pub(crate) fn parse_imported_crl(crl_bytes: &[u8], ca_cert_der: &[u8]) -> anyhow::Result<ImportedCrl> {
+    let der = if crl_bytes.trim_ascii_start().starts_with(b"-----BEGIN") {
+        let (_, pem) = parse_x509_pem(crl_bytes).map_err(|e| anyhow!("Failed to parse CRL PEM: {e}"))?;
+        pem.contents
+    } else {
+        crl_bytes.to_vec()
     };
 
-    let (_, crl) = CertificateRevocationList::from_der(&crl_der)
-        .map_err(|e| anyhow!("Failed to parse CRL with x509-parser: {}", e))?;
+    let ca_cert = openssl::x509::X509::from_der(ca_cert_der)?;
+    let ca_public_key = ca_cert.public_key()?;
+    let openssl_crl = openssl::x509::X509Crl::from_der(&der).map_err(|e| anyhow!("Failed to parse CRL: {e}"))?;
+    if openssl_crl.issuer_name().to_der()? != ca_cert.subject_name().to_der()?
+        || !openssl_crl.verify(&ca_public_key)?
+    {
+        return Err(anyhow!("CRL was not issued by this CA"));
+    }
 
-    Ok(crl.extensions()
-        .iter()
-        .find_map(|ext| match ext.parsed_extension() {
-            ParsedExtension::CRLNumber(num) => Some(num),
-            _ => None,
-        })
-        .ok_or_else(|| anyhow!("No CRL number extension found in CRL"))?
-        .to_string()
-        .parse::<i64>()?)
+    let (_, crl) = CertificateRevocationList::from_der(&der)
+        .map_err(|e| anyhow!("Failed to parse CRL: {e}"))?;
+    let crl_number = crl.crl_number()
+        .and_then(|number| i64::try_from(number).ok())
+        .unwrap_or(0);
+    let revocations = crl.iter_revoked_certificates()
+        .map(|revoked| (revoked.serial().to_bytes_be(), revoked.revocation_date.timestamp()))
+        .collect();
+
+    Ok(ImportedCrl { der, crl_number, revocations })
 }

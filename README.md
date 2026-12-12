@@ -155,6 +155,9 @@ can be retrieved from the API under `/api/certificates/ca/<id>/crl`. They do not
 be accessed. Furthermore, VaulTLS hosts the CRL file directory under port 2277. This port can be exposed publicly.
 In combination with the CRL Distribution Point extension, you can specify the URL from where the CRL files are
 available for automatic validation. Specify URL using the `VAULTLS_CRL_DP_URL` env variable.
+A CRL is valid for the configured CRL validity (7 days by default, at least 2 hours). VaulTLS checks all CRLs at startup and every hour
+and re-signs a CRL once less than half of its validity remains, so the stored files never expire. Validators that
+load CRL files locally (e.g. nginx `ssl_crl`) must reload them more often than half the validity.
 
 ### SSH Certificates
 VaulTLS also supports SSH certificates. To use these you must manually create a new SSH CA in the CA tab. Since SSH does not provide a bundled file format to store the private key and certificate, the file is provided as a ZIP archive.

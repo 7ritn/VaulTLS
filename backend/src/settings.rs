@@ -152,6 +152,11 @@ pub(crate) struct Common {
 }
 
 fn default_crl_hours() -> i64 { 7 * 24 }
+
+/// CRLs are checked hourly and renewed at half their validity, so anything shorter can expire between checks.
+pub(crate) const MIN_CRL_NEXT_UPDATE_HOURS: i64 = 2;
+/// Keeps nextUpdate well inside the range `time` and X.509 GeneralizedTime can represent.
+pub(crate) const MAX_CRL_NEXT_UPDATE_HOURS: i64 = 10 * 365 * 24;
 fn default_true() -> bool { true }
 fn default_acme_rate_limit() -> u32 { 20 }
 fn default_language_value() -> String { "en".to_string() }
@@ -342,6 +347,11 @@ impl InnerSettings {
     }
 
     fn set_settings(&mut self, settings: &InnerSettings) -> Result<(), ApiError> {
+        if !(MIN_CRL_NEXT_UPDATE_HOURS..=MAX_CRL_NEXT_UPDATE_HOURS).contains(&settings.common.crl_next_update_hours) {
+            return Err(ApiError::BadRequest(format!(
+                "crl_next_update_hours must be between {MIN_CRL_NEXT_UPDATE_HOURS} and {MAX_CRL_NEXT_UPDATE_HOURS}"
+            )));
+        }
         self.common = settings.common.clone();
         self.mail = settings.mail.clone();
 
@@ -361,7 +371,10 @@ impl InnerSettings {
     fn get_mail(&self) -> &Mail { &self.mail }
     fn get_oidc(&self) -> &OIDC { &self.oidc }
     fn get_vaultls_url(&self) -> &str { &self.common.vaultls_url }
-    fn get_crl_next_update_hours(&self) -> i64 { self.common.crl_next_update_hours }
+    // settings.json is not validated on load
+    fn get_crl_next_update_hours(&self) -> i64 {
+        self.common.crl_next_update_hours.clamp(MIN_CRL_NEXT_UPDATE_HOURS, MAX_CRL_NEXT_UPDATE_HOURS)
+    }
     fn get_client_email_san(&self) -> bool { self.common.client_email_san }
     fn get_db_encrypted(&self) -> bool { self.logic.db_encrypted }
     fn get_default_language(&self) -> &str { &self.common.default_language }

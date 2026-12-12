@@ -441,6 +441,25 @@ impl VaulTLSDB {
         })
     }
 
+    /// Serials the CA already has an entry for are skipped, so importing the same CRL twice is harmless.
+    pub(crate) async fn insert_crl_revocations(&self, ca_id: i64, revocations: Vec<(Vec<u8>, i64)>) -> Result<usize> {
+        db_do!(self.pool, |conn: &Connection| {
+            let tx = conn.unchecked_transaction()?;
+            let mut inserted = 0;
+            {
+                let mut stmt = tx.prepare(
+                    "INSERT INTO revocations (ca_id, serial, revoked_at) SELECT ?1, ?2, ?3 \
+                     WHERE NOT EXISTS (SELECT 1 FROM revocations WHERE ca_id = ?1 AND serial = ?2)"
+                )?;
+                for (serial, revoked_at) in revocations {
+                    inserted += stmt.execute(params![ca_id, serial, revoked_at])?;
+                }
+            }
+            tx.commit()?;
+            Ok(inserted)
+        })
+    }
+
     /// Entries outlive the deletion of the revoked certificate or CA.
     pub(crate) async fn get_revocations(&self, ca_id: i64) -> Result<Vec<(Vec<u8>, i64)>> {
         db_do!(self.pool, |conn: &Connection| {
