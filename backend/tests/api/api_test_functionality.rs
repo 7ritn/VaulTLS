@@ -767,6 +767,43 @@ async fn test_revocation_and_crl() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_download_renews_stale_crl() -> Result<()> {
+    let client = VaulTLSClient::new_with_cert().await;
+    let response = client.post("/certificates/1/revoke").dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+
+    let crl_info = async || -> Result<(i64, i64, usize)> {
+        let response = client.get("/certificates/ca/1/crl").dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        let crl_der = response.into_bytes().await.unwrap();
+        let (_, crl) = CertificateRevocationList::from_der(&crl_der)?;
+        let next_update = crl.next_update().ok_or_else(|| anyhow!("CRL has no nextUpdate"))?.timestamp();
+        Ok((crl.crl_number().unwrap().try_into()?, next_update, crl.iter_revoked_certificates().count()))
+    };
+
+    let (crl_number, _, _) = crl_info().await?;
+    assert_eq!(crl_info().await?.0, crl_number, "a fresh CRL must not be re-signed on download");
+
+    // Shorter than the hourly renewal check could keep fresh
+    let mut settings = client.get_settings().await?;
+    settings["common"]["crl_next_update_hours"] = Value::from(1);
+    let response = client.put("/settings").header(ContentType::JSON).body(serde_json::to_string(&settings)?).dispatch().await;
+    assert_eq!(response.status(), Status::BadRequest);
+
+    // With a longer validity, less than half of it remains on the current CRL, so it counts as stale
+    settings["common"]["crl_next_update_hours"] = Value::from(1000);
+    client.put_settings(settings).await?;
+
+    let (renewed_number, next_update, revoked) = crl_info().await?;
+    assert_eq!(renewed_number, crl_number + 1);
+    assert!(next_update >= OffsetDateTime::now_utc().unix_timestamp() + 999 * 3600);
+    assert_eq!(revoked, 1);
+    assert_eq!(crl_info().await?.0, renewed_number);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_crl_pem() -> Result<()> {
     let client = VaulTLSClient::new_with_cert().await;
 
@@ -1081,6 +1118,16 @@ async fn test_ca_import_with_crl_extraction() -> Result<()> {
     let mut serials: Vec<Vec<u8>> = client.get_crl_serials(imported_ca_id).await?.iter().map(|serial| serial.to_vec()).collect();
     serials.sort();
     assert_eq!(serials, revoked_serials);
+
+    // Make the imported CRL stale, so the download re-signs it from the revocations table
+    let mut settings = client.get_settings().await?;
+    settings["common"]["crl_next_update_hours"] = Value::from(2000);
+    client.put_settings(settings).await?;
+    let mut serials: Vec<Vec<u8>> = client.get_crl_serials(imported_ca_id).await?.iter().map(|serial| serial.to_vec()).collect();
+    serials.sort();
+    assert_eq!(serials, revoked_serials);
+    let cas = client.get_all_ca().await?;
+    assert_eq!(cas.iter().find(|ca| ca.id == imported_ca_id).unwrap().crl_number, 124);
 
     Ok(())
 }

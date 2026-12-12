@@ -1,10 +1,13 @@
 #[cfg(feature = "test-mode")]
 use std::env::temp_dir;
 use std::fs;
+use std::time::Duration as StdDuration;
 use anyhow::anyhow;
 use rcgen::{CertificateRevocationListParams, Issuer, KeyIdMethod, KeyPair, RevocationReason, RevokedCertParams, SerialNumber};
 use time::{Duration, OffsetDateTime};
 use tokio::sync::Mutex;
+use tokio::time::{interval, MissedTickBehavior};
+use tracing::{info, warn};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::extensions::ParsedExtension;
 use x509_parser::pem::parse_x509_pem;
@@ -18,6 +21,58 @@ use crate::settings::Settings;
 /// Held while a CRL/KRL is built and saved and the CRL number is bumped. Without it, concurrent publishes for
 /// the same CA could overwrite each other's list with one that misses a revocation, or reuse a CRL number.
 pub(crate) static CRL_PUBLISH_LOCK: Mutex<()> = Mutex::const_new(());
+
+const CRL_RENEWAL_CHECK_INTERVAL: StdDuration = StdDuration::from_secs(60 * 60);
+
+/// A CRL is renewed once less than half of the configured validity remains, so validators that cache
+/// it until nextUpdate always get a fresh one in time.
+pub(crate) fn crl_needs_renewal(crl_der: &[u8], crl_next_update_hours: i64) -> bool {
+    let Ok((_, crl)) = CertificateRevocationList::from_der(crl_der) else { return true };
+    let Some(next_update) = crl.next_update() else { return true };
+    let remaining_secs = next_update.timestamp() - OffsetDateTime::now_utc().unix_timestamp();
+    remaining_secs < crl_next_update_hours * 60 * 60 / 2
+}
+
+/// Must be called with `CRL_PUBLISH_LOCK` held. Fetches the CA itself so the CRL number is current.
+pub(crate) async fn renew_crl_if_needed(db: &VaulTLSDB, settings: &Settings, ca_id: i64) -> Result<Option<Vec<u8>>, ApiError> {
+    let mut ca = db.get_ca_by_id(ca_id).await.map_err(|_| ApiError::NotFound(None))?;
+    if ca.ca_type != CAType::TLS || ca.revoked_at.is_some() {
+        return Ok(None);
+    }
+    if let Ok(crl_der) = retrieve_crl(ca_id) && !crl_needs_renewal(&crl_der, settings.get_crl_next_update_hours()) {
+        return Ok(None);
+    }
+    info!(ca_id, "Renewing CRL");
+    Ok(Some(publish_new_crl(db, settings, &mut ca).await?))
+}
+
+pub(crate) async fn renew_all_crls(db: &VaulTLSDB, settings: &Settings) {
+    let cas = match db.get_all_ca().await {
+        Ok(cas) => cas,
+        Err(e) => {
+            warn!("Could not load CAs for CRL renewal: {e}");
+            return;
+        }
+    };
+    for ca in cas.into_iter().filter(|ca| ca.ca_type == CAType::TLS && ca.revoked_at.is_none()) {
+        let _guard = CRL_PUBLISH_LOCK.lock().await;
+        if let Err(e) = renew_crl_if_needed(db, settings, ca.id).await {
+            warn!(ca_id = ca.id, "Could not renew CRL: {e}");
+        }
+    }
+}
+
+pub(crate) async fn watch_crls(db: VaulTLSDB, settings: Settings) {
+    info!("Starting CRL renewal watcher.");
+    let mut ticker = interval(CRL_RENEWAL_CHECK_INTERVAL);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // The first tick fires immediately, but startup already ran a renewal
+    ticker.tick().await;
+    loop {
+        ticker.tick().await;
+        renew_all_crls(&db, &settings).await;
+    }
+}
 
 pub(crate) async fn create_new_crl(db: &VaulTLSDB, settings: &Settings, ca: &mut CA) -> Result<Vec<u8>, ApiError> {
     let _guard = CRL_PUBLISH_LOCK.lock().await;

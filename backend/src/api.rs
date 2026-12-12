@@ -14,7 +14,7 @@ use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
 use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
 use crate::certs::common::{get_password, save_ca, Certificate, CA};
-use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, publish_new_crl, CRL_PUBLISH_LOCK};
+use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, crl_needs_renewal, renew_crl_if_needed, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
 use crate::constants::VAULTLS_VERSION;
@@ -1005,15 +1005,16 @@ pub(crate) async fn download_crl(
     match ca.ca_type {
         CAType::TLS => {
             let crl_der = match retrieve_crl(id) {
-                Ok(crl_der) => crl_der,
-                Err(_) if ca.revoked_at.is_some() => return Err(ApiError::NotFound(None)),
-                Err(_) => {
+                Ok(crl_der) if ca.revoked_at.is_some() || !crl_needs_renewal(&crl_der, state.settings.get_crl_next_update_hours()) => crl_der,
+                _ => {
                     let _guard = CRL_PUBLISH_LOCK.lock().await;
-                    match retrieve_crl(id) {
-                        Ok(crl_der) => crl_der,
-                        Err(_) => {
-                            let mut ca = state.db.get_ca_by_id(id).await.map_err(|_| ApiError::NotFound(None))?;
-                            publish_new_crl(&state.db, &state.settings, &mut ca).await?
+                    match renew_crl_if_needed(&state.db, &state.settings, id).await {
+                        Ok(Some(crl_der)) => crl_der,
+                        Ok(None) => retrieve_crl(id).map_err(|_| ApiError::NotFound(None))?,
+                        // E.g. an imported CA whose key cannot be used for signing: serve its stored CRL
+                        Err(e) => {
+                            warn!(ca_id = id, "Could not renew CRL: {e}");
+                            retrieve_crl(id).map_err(|_| e)?
                         }
                     }
                 }
