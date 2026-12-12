@@ -5,6 +5,7 @@ use std::fs;
 use anyhow::anyhow;
 use rcgen::{CertificateRevocationListParams, Issuer, KeyIdMethod, KeyPair, RevocationReason, RevokedCertParams, SerialNumber};
 use time::{Duration, OffsetDateTime};
+use tokio::sync::Mutex;
 use x509_parser::certificate::X509Certificate;
 use x509_parser::extensions::ParsedExtension;
 use x509_parser::pem::parse_x509_pem;
@@ -15,11 +16,21 @@ use crate::data::error::ApiError;
 use crate::db::VaulTLSDB;
 use crate::settings::Settings;
 
+/// Held while a CRL/KRL is built and saved and the CRL number is bumped. Without it, concurrent publishes for
+/// the same CA could overwrite each other's list with one that misses a revocation, or reuse a CRL number.
+pub(crate) static CRL_PUBLISH_LOCK: Mutex<()> = Mutex::const_new(());
+
 pub(crate) async fn create_new_crl(db: &VaulTLSDB, settings: &Settings, ca: &mut CA) -> Result<Vec<u8>, ApiError> {
+    let _guard = CRL_PUBLISH_LOCK.lock().await;
+    publish_new_crl(db, settings, ca).await
+}
+
+/// Must be called with `CRL_PUBLISH_LOCK` held, and with `ca` read after taking it so its CRL number is current.
+pub(crate) async fn publish_new_crl(db: &VaulTLSDB, settings: &Settings, ca: &mut CA) -> Result<Vec<u8>, ApiError> {
     let (revoked_params, crl_next_update_hours) = create_crl_params(db, settings, ca).await?;
     let crl_der = create_crl(ca, revoked_params, crl_next_update_hours)?;
+    save_crl(crl_der.clone(), ca.id)?;
     db.increase_ca_crl_number(ca.id, ca.crl_number).await?;
-    let _ = save_crl(crl_der.clone(), ca.id); // Ignore errors
     Ok(crl_der)
 }
 
