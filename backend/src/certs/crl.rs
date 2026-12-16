@@ -110,6 +110,15 @@ pub(crate) fn retrieve_crl(ca_id: i64) -> anyhow::Result<Vec<u8>> {
     Ok(fs::read(ca_id_file_path)?)
 }
 
+/// Moves the CRL file aside to `<file>.bak`, so a fresh CRL can be signed without losing the old file.
+#[cfg(not(feature = "test-mode"))]
+pub(crate) fn back_up_crl(ca_id: i64) -> anyhow::Result<String> {
+    let ca_id_file_path = crate::constants::CRL_FILE_PATTERN.replace("{}", &ca_id.to_string());
+    let backup_path = format!("{ca_id_file_path}.bak");
+    fs::rename(ca_id_file_path, &backup_path)?;
+    Ok(backup_path)
+}
+
 #[cfg(feature = "test-mode")]
 fn test_crl_path(ca_id: i64) -> anyhow::Result<std::path::PathBuf> {
     let mut path = temp_dir();
@@ -122,6 +131,14 @@ fn test_crl_path(ca_id: i64) -> anyhow::Result<std::path::PathBuf> {
 #[cfg(feature = "test-mode")]
 pub(crate) fn retrieve_crl(ca_id: i64) -> anyhow::Result<Vec<u8>> {
     Ok(fs::read(test_crl_path(ca_id)?)?)
+}
+
+#[cfg(feature = "test-mode")]
+pub(crate) fn back_up_crl(ca_id: i64) -> anyhow::Result<String> {
+    let path = test_crl_path(ca_id)?;
+    let backup_path = path.with_extension("crl.bak");
+    fs::rename(path, &backup_path)?;
+    Ok(backup_path.display().to_string())
 }
 
 pub(crate) fn create_and_save_crl(ca: &mut CA, revoked_certs: Vec<(Vec<u8>, i64)>, crl_next_update_hours: i64) -> anyhow::Result<()> {
@@ -200,12 +217,7 @@ pub(crate) struct ImportedCrl {
 /// Renewals rebuild the CRL from the revocations table, so the entries of an imported CRL must be copied
 /// there. It is rejected unless `ca_cert_der` signed it, as its entries become the CA's revocations.
 pub(crate) fn parse_imported_crl(crl_bytes: &[u8], ca_cert_der: &[u8]) -> anyhow::Result<ImportedCrl> {
-    let der = if crl_bytes.trim_ascii_start().starts_with(b"-----BEGIN") {
-        let (_, pem) = parse_x509_pem(crl_bytes).map_err(|e| anyhow!("Failed to parse CRL PEM: {e}"))?;
-        pem.contents
-    } else {
-        crl_bytes.to_vec()
-    };
+    let der = crl_to_der(crl_bytes)?;
 
     let ca_cert = openssl::x509::X509::from_der(ca_cert_der)?;
     let ca_public_key = ca_cert.public_key()?;
@@ -216,6 +228,25 @@ pub(crate) fn parse_imported_crl(crl_bytes: &[u8], ca_cert_der: &[u8]) -> anyhow
         return Err(anyhow!("CRL was not issued by this CA"));
     }
 
+    parse_crl_entries(der)
+}
+
+/// Unlike `parse_imported_crl`, the issuer is not checked: the file was already served as the CA's CRL, and
+/// copying its entries can only revoke more, while rejecting it would let the next renewal drop them.
+pub(crate) fn parse_stored_crl(crl_bytes: &[u8]) -> anyhow::Result<ImportedCrl> {
+    parse_crl_entries(crl_to_der(crl_bytes)?)
+}
+
+fn crl_to_der(crl_bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
+    if crl_bytes.trim_ascii_start().starts_with(b"-----BEGIN") {
+        let (_, pem) = parse_x509_pem(crl_bytes).map_err(|e| anyhow!("Failed to parse CRL PEM: {e}"))?;
+        Ok(pem.contents)
+    } else {
+        Ok(crl_bytes.to_vec())
+    }
+}
+
+fn parse_crl_entries(der: Vec<u8>) -> anyhow::Result<ImportedCrl> {
     let (_, crl) = CertificateRevocationList::from_der(&der)
         .map_err(|e| anyhow!("Failed to parse CRL: {e}"))?;
     let crl_number = crl.crl_number()

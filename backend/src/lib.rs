@@ -19,7 +19,7 @@ use crate::data::objects::AppState;
 use crate::db::VaulTLSDB;
 use crate::helper::get_secret;
 use crate::certs::crl::{renew_all_crls, watch_crls};
-use crate::migrations::{migrate_ca_storage, migrate_imported_crl_revocations};
+use crate::migrations::migrate_ca_storage;
 use crate::notification::mail::Mailer;
 use crate::notification::notifier::watch_expiry;
 use crate::settings::Settings;
@@ -144,7 +144,6 @@ pub async fn create_rocket() -> Rocket<Build> {
     // Migrate certs
     migrate_ca_storage().expect("Failed migrating CA storage paths");
 
-    migrate_imported_crl_revocations(&db).await.expect("Failed migrating revocations of imported CRLs");
     renew_all_crls(&db, &settings).await;
 
     let rocket_secret = get_secret("VAULTLS_API_SECRET").expect("Failed to get VAULTLS_API_SECRET");

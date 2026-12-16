@@ -922,7 +922,10 @@ pub(crate) async fn revoke_ca(
     let revoked_at = chrono::Utc::now().timestamp();
     let serial = ca_serial(&ca)?;
     let (mut revoked_params, crl_next_update_hours) = create_crl_params(&state.db, &state.settings, &parent).await?;
-    revoked_params.push((serial.clone(), revoked_at));
+    // A retry after the parent CRL was saved but the CA was not recorded as revoked
+    if !revoked_params.iter().any(|(revoked_serial, _)| *revoked_serial == serial) {
+        revoked_params.push((serial.clone(), revoked_at));
+    }
     create_and_save_crl(&mut parent, revoked_params, crl_next_update_hours)?;
     state.db.revoke_ca(id, parent_id, serial, revoked_at).await?;
     state.db.increase_ca_crl_number(parent.id, parent.crl_number).await?;
