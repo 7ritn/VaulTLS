@@ -190,6 +190,13 @@ pub fn create_crl(ca: &mut CA, revoked_certs: Vec<(Vec<u8>, i64)>, crl_next_upda
     };
 
     let crl = crl_params.signed_by(&issuer)?;
+    // rcgen keeps one value per attribute type, so e.g. `DC=com, DC=example` loses a DC. Validators would
+    // then not match the CRL to the CA, so keep serving the previous CRL instead.
+    let (_, signed_crl) = CertificateRevocationList::from_der(crl.der())
+        .map_err(|e| anyhow!("Failed to parse signed CRL: {e}"))?;
+    if signed_crl.issuer().as_raw() != cert.subject().as_raw() {
+        return Err(anyhow!("CA {} has a subject that cannot be reproduced as CRL issuer ({}), so VaulTLS cannot sign its CRL", ca.id, cert.subject()));
+    }
     Ok(crl.der().to_vec())
 }
 

@@ -1176,6 +1176,27 @@ async fn test_ca_import_with_crl_text_dump() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_crl_not_signed_when_issuer_name_cannot_be_reproduced() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    // The usual AD CS layout: rcgen keeps only one DC
+    let (cert, pkey) = build_ca_to_import(&[("DC", "com"), ("DC", "example"), ("CN", "AD CS CA")])?;
+    let payload = serde_json::json!({
+        "cert": String::from_utf8(cert.to_pem()?)?,
+        "key": String::from_utf8(pkey.private_key_to_pem_pkcs8()?)?,
+        "format": "pem"
+    });
+    let response = client.post("/certificates/ca/import").body(payload.to_string()).header(ContentType::JSON).dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+    let imported_ca_id: i64 = serde_json::from_str(&response.into_string().await.unwrap())?;
+
+    // Without a stored CRL, the download has to sign one, which must fail instead of serving a wrong issuer
+    let response = client.get(format!("/certificates/ca/{imported_ca_id}/crl")).dispatch().await;
+    assert_ne!(response.status(), Status::Ok);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_user_cert_import() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
 
@@ -1268,6 +1289,7 @@ async fn test_deleted_revoked_certificate_stays_on_crl() -> Result<()> {
 
     Ok(())
 }
+
 
 #[tokio::test]
 async fn test_revoke_ca_does_not_persist_when_parent_crl_fails() -> Result<()> {
