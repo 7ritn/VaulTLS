@@ -14,6 +14,7 @@ use zip::ZipWriter;
 use crate::data::enums::CAType::SSH;
 #[cfg(not(feature = "test-mode"))]
 use crate::constants::{KRL_DIR_PATH, KRL_FILE_PATTERN};
+use crate::helper::write_atomically;
 use std::fs;
 #[cfg(feature = "test-mode")]
 use std::env::temp_dir;
@@ -344,7 +345,7 @@ pub(crate) fn create_krl(ca: &mut CA, revoked_serials: &Vec<Vec<u8>>) -> Result<
 pub(crate) fn save_krl(krl_bytes: Vec<u8>, ca_id: i64) -> Result<()> {
     let ca_id_file_path = KRL_FILE_PATTERN.replace("{}", &ca_id.to_string());
     fs::create_dir_all(KRL_DIR_PATH)?;
-    fs::write(ca_id_file_path, krl_bytes)?;
+    write_atomically(std::path::Path::new(&ca_id_file_path), &krl_bytes)?;
     Ok(())
 }
 
@@ -352,6 +353,6 @@ pub(crate) fn save_krl(krl_bytes: Vec<u8>, ca_id: i64) -> Result<()> {
 pub(crate) fn save_krl(krl_bytes: Vec<u8>, ca_id: i64) -> Result<()> {
     let mut path = temp_dir();
     path.push(format!("krl-{}.krl", ca_id));
-    fs::write(path, krl_bytes)?;
+    write_atomically(&path, &krl_bytes)?;
     Ok(())
 }
