@@ -1,6 +1,7 @@
 #[cfg(feature = "test-mode")]
 use std::env::temp_dir;
 use std::fs;
+use std::path::PathBuf;
 use std::time::Duration as StdDuration;
 use anyhow::anyhow;
 use rcgen::{CertificateRevocationListParams, Issuer, KeyIdMethod, KeyPair, RevocationReason, RevokedCertParams, SerialNumber};
@@ -16,6 +17,7 @@ use crate::certs::common::CA;
 use crate::data::enums::CAType;
 use crate::data::error::ApiError;
 use crate::db::VaulTLSDB;
+use crate::helper::write_atomically;
 use crate::settings::Settings;
 
 /// Held while a CRL/KRL is built and saved and the CRL number is bumped. Without it, concurrent publishes for
@@ -108,22 +110,13 @@ pub(crate) fn ca_serial(ca: &CA) -> Result<Vec<u8>, ApiError> {
 }
 
 #[cfg(not(feature = "test-mode"))]
-pub(crate) fn retrieve_crl(ca_id: i64) -> anyhow::Result<Vec<u8>> {
-    let ca_id_file_path = crate::constants::CRL_FILE_PATTERN.replace("{}", &ca_id.to_string());
-    Ok(fs::read(ca_id_file_path)?)
-}
-
-/// Moves the CRL file aside to `<file>.bak`, so a fresh CRL can be signed without losing the old file.
-#[cfg(not(feature = "test-mode"))]
-pub(crate) fn back_up_crl(ca_id: i64) -> anyhow::Result<String> {
-    let ca_id_file_path = crate::constants::CRL_FILE_PATTERN.replace("{}", &ca_id.to_string());
-    let backup_path = format!("{ca_id_file_path}.bak");
-    fs::rename(ca_id_file_path, &backup_path)?;
-    Ok(backup_path)
+fn crl_path(ca_id: i64) -> anyhow::Result<PathBuf> {
+    fs::create_dir_all(crate::constants::CRL_DIR_PATH)?;
+    Ok(PathBuf::from(crate::constants::CRL_FILE_PATTERN.replace("{}", &ca_id.to_string())))
 }
 
 #[cfg(feature = "test-mode")]
-fn test_crl_path(ca_id: i64) -> anyhow::Result<std::path::PathBuf> {
+fn crl_path(ca_id: i64) -> anyhow::Result<PathBuf> {
     let mut path = temp_dir();
     path.push(format!("vaultls-test-{}-{:?}", std::process::id(), std::thread::current().id()));
     fs::create_dir_all(&path)?;
@@ -131,14 +124,17 @@ fn test_crl_path(ca_id: i64) -> anyhow::Result<std::path::PathBuf> {
     Ok(path)
 }
 
-#[cfg(feature = "test-mode")]
 pub(crate) fn retrieve_crl(ca_id: i64) -> anyhow::Result<Vec<u8>> {
-    Ok(fs::read(test_crl_path(ca_id)?)?)
+    Ok(fs::read(crl_path(ca_id)?)?)
 }
 
-#[cfg(feature = "test-mode")]
+pub(crate) fn save_crl(crl_der: Vec<u8>, ca_id: i64) -> anyhow::Result<()> {
+    write_atomically(&crl_path(ca_id)?, &crl_der)
+}
+
+/// Moves the CRL file aside to `<file>.bak`, so a fresh CRL can be signed without losing the old file.
 pub(crate) fn back_up_crl(ca_id: i64) -> anyhow::Result<String> {
-    let path = test_crl_path(ca_id)?;
+    let path = crl_path(ca_id)?;
     let backup_path = path.with_extension("crl.bak");
     fs::rename(path, &backup_path)?;
     Ok(backup_path.display().to_string())
@@ -195,20 +191,6 @@ pub fn create_crl(ca: &mut CA, revoked_certs: Vec<(Vec<u8>, i64)>, crl_next_upda
 
     let crl = crl_params.signed_by(&issuer)?;
     Ok(crl.der().to_vec())
-}
-
-#[cfg(not(feature = "test-mode"))]
-pub(crate) fn save_crl(crl_der: Vec<u8>, ca_id: i64) -> anyhow::Result<()> {
-    let ca_id_file_path = crate::constants::CRL_FILE_PATTERN.replace("{}", &ca_id.to_string());
-    fs::create_dir_all(crate::constants::CRL_DIR_PATH)?;
-    fs::write(ca_id_file_path, crl_der).map_err(|e| crate::ApiError::Other(e.to_string()))?;
-    Ok(())
-}
-
-#[cfg(feature = "test-mode")]
-pub(crate) fn save_crl(crl_der: Vec<u8>, ca_id: i64) -> anyhow::Result<()> {
-    fs::write(test_crl_path(ca_id)?, crl_der).map_err(|e| ApiError::Other(e.to_string()))?;
-    Ok(())
 }
 
 pub(crate) struct ImportedCrl {
