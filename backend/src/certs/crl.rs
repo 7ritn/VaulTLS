@@ -223,12 +223,12 @@ pub(crate) fn parse_stored_crl(crl_bytes: &[u8]) -> anyhow::Result<ImportedCrl> 
 }
 
 fn crl_to_der(crl_bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
-    if crl_bytes.trim_ascii_start().starts_with(b"-----BEGIN") {
-        let (_, pem) = parse_x509_pem(crl_bytes).map_err(|e| anyhow!("Failed to parse CRL PEM: {e}"))?;
-        Ok(pem.contents)
-    } else {
-        Ok(crl_bytes.to_vec())
+    if CertificateRevocationList::from_der(crl_bytes).is_ok() {
+        return Ok(crl_bytes.to_vec());
     }
+    // Skips text before the PEM block, as in the output of `openssl crl -text`
+    let (_, pem) = parse_x509_pem(crl_bytes).map_err(|e| anyhow!("Failed to parse CRL as DER or PEM: {e}"))?;
+    Ok(pem.contents)
 }
 
 fn parse_crl_entries(der: Vec<u8>) -> anyhow::Result<ImportedCrl> {

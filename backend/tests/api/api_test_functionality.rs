@@ -1033,15 +1033,13 @@ async fn test_import_intermediate_ca_with_parent_id() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn test_ca_import_with_crl_extraction() -> Result<()> {
-    let client = VaulTLSClient::new_authenticated().await;
-
-    // 1. Create a CA manually using openssl
-    let rsa = openssl::rsa::Rsa::generate(2048)?;
-    let pkey = openssl::pkey::PKey::from_rsa(rsa)?;
+/// A self-signed CA with an SKI, which renewing its CRL needs.
+fn build_ca_to_import(subject: &[(&str, &str)]) -> Result<(X509, openssl::pkey::PKey<openssl::pkey::Private>)> {
+    let pkey = openssl::pkey::PKey::from_rsa(openssl::rsa::Rsa::generate(2048)?)?;
     let mut name_builder = openssl::x509::X509NameBuilder::new()?;
-    name_builder.append_entry_by_text("CN", "Import Test CA")?;
+    for (field, value) in subject {
+        name_builder.append_entry_by_text(field, value)?;
+    }
     let name = name_builder.build();
 
     let mut builder = X509::builder()?;
@@ -1049,18 +1047,20 @@ async fn test_ca_import_with_crl_extraction() -> Result<()> {
     builder.set_subject_name(&name)?;
     builder.set_issuer_name(&name)?;
     builder.set_pubkey(&pkey)?;
-    let not_before = openssl::asn1::Asn1Time::days_from_now(0)?;
-    let not_after = openssl::asn1::Asn1Time::days_from_now(365)?;
-    builder.set_not_before(&not_before)?;
-    builder.set_not_after(&not_after)?;
-    let basic_constraints = openssl::x509::extension::BasicConstraints::new().ca().build()?;
-    builder.append_extension(basic_constraints)?;
-    // Renewing the CRL needs the SKI
+    builder.set_not_before(&*openssl::asn1::Asn1Time::days_from_now(0)?)?;
+    builder.set_not_after(&*openssl::asn1::Asn1Time::days_from_now(365)?)?;
+    builder.append_extension(openssl::x509::extension::BasicConstraints::new().ca().build()?)?;
     let ski = openssl::x509::extension::SubjectKeyIdentifier::new().build(&builder.x509v3_context(None, None))?;
     builder.append_extension(ski)?;
     builder.sign(&pkey, openssl::hash::MessageDigest::sha256())?;
-    let cert = builder.build();
+    Ok((builder.build(), pkey))
+}
 
+#[tokio::test]
+async fn test_ca_import_with_crl_extraction() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+
+    let (cert, pkey) = build_ca_to_import(&[("CN", "Import Test CA")])?;
     let cert_pem = String::from_utf8(cert.to_pem()?)?;
     let key_pem = String::from_utf8(pkey.private_key_to_pem_pkcs8()?)?;
 
@@ -1128,6 +1128,49 @@ async fn test_ca_import_with_crl_extraction() -> Result<()> {
     assert_eq!(serials, revoked_serials);
     let cas = client.get_all_ca().await?;
     assert_eq!(cas.iter().find(|ca| ca.id == imported_ca_id).unwrap().crl_number, 124);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_ca_import_with_crl_text_dump() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    let (cert, pkey) = build_ca_to_import(&[("CN", "Text Dump CA")])?;
+
+    let now = OffsetDateTime::now_utc();
+    let crl_params = rcgen::CertificateRevocationListParams {
+        this_update: now,
+        next_update: now + time::Duration::days(30),
+        crl_number: rcgen::SerialNumber::from(5u64),
+        issuing_distribution_point: None,
+        revoked_certs: vec![rcgen::RevokedCertParams {
+            serial_number: rcgen::SerialNumber::from(vec![0x42]),
+            revocation_time: now - time::Duration::days(1),
+            reason_code: None,
+            invalidity_date: None,
+        }],
+        key_identifier_method: rcgen::KeyIdMethod::Sha256,
+    };
+    let key_pair = rcgen::KeyPair::from_pem(&String::from_utf8(pkey.private_key_to_pem_pkcs8()?)?)?;
+    let issuer = rcgen::Issuer::from_ca_cert_der(&rustls_pki_types::CertificateDer::from(cert.to_der()?), key_pair)?;
+    // As printed by `openssl crl -text`
+    let crl_text = format!(
+        "Certificate Revocation List (CRL):\n        Version 2 (0x1)\n        Issuer: CN=Text Dump CA\n{}",
+        crl_params.signed_by(&issuer)?.pem()?
+    );
+
+    let payload = serde_json::json!({
+        "cert": String::from_utf8(cert.to_pem()?)?,
+        "key": String::from_utf8(pkey.private_key_to_pem_pkcs8()?)?,
+        "crl": crl_text,
+        "format": "pem"
+    });
+    let response = client.post("/certificates/ca/import").body(payload.to_string()).header(ContentType::JSON).dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+    let imported_ca_id: i64 = serde_json::from_str(&response.into_string().await.unwrap())?;
+
+    let serials: Vec<Vec<u8>> = client.get_crl_serials(imported_ca_id).await?.iter().map(|serial| serial.to_vec()).collect();
+    assert_eq!(serials, vec![vec![0x42]]);
 
     Ok(())
 }
@@ -1225,7 +1268,6 @@ async fn test_deleted_revoked_certificate_stays_on_crl() -> Result<()> {
 
     Ok(())
 }
-
 
 #[tokio::test]
 async fn test_revoke_ca_does_not_persist_when_parent_crl_fails() -> Result<()> {
