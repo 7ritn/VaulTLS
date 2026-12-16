@@ -8,7 +8,7 @@ use rocket::{delete, get, post, put, State};
 use rocket::response::Redirect;
 use rocket::serde::json::Json;
 use rocket::http::{Cookie, CookieJar, SameSite};
-use tracing::{debug, info, trace, warn};
+use tracing::{debug, error, info, trace, warn};
 use crate::acme::domain::is_valid_dns_name;
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
@@ -90,26 +90,33 @@ pub(crate) async fn setup(
         role: UserRole::Admin,
     };
 
-    state.db.insert_user(user).await?;
-
     let cert_validity = setup_req.validity_duration.unwrap_or(5);
     let cert_validity_unit = setup_req.validity_unit.unwrap_or(TimespanUnit::Year);
     let name = Name {
         cn: setup_req.ca_name.clone(),
         ou: None
     };
-    let mut ca = TLSCertificateBuilder::new()?
+    let ca = TLSCertificateBuilder::new()?
         .set_key_algorithm(setup_req.key_algorithm.unwrap_or_default())?
         .set_name(name)?
         .set_valid_until(cert_validity, cert_validity_unit)?
         .build_ca()?;
-    ca = state.db.insert_ca(ca).await?;
-    save_ca(&ca)?;
-
-    create_new_crl(&state.db, &state.settings, &mut ca).await?;
 
     if let Some(lang) = setup_req.default_language.clone() {
         state.settings.set_default_language(lang)?;
+    }
+
+    // The server counts as set up once a user exists, so a failure must remove the user again
+    let user = state.db.insert_user(user).await?;
+    if let Err(e) = insert_ca_and_publish(&state.db, ca, async |ca| {
+        save_ca(ca)?;
+        create_new_crl(&state.db, &state.settings, ca).await?;
+        Ok(())
+    }).await {
+        if let Err(delete_error) = state.db.delete_user(user.id).await {
+            error!(user_id = user.id, "Could not remove the user of a failed setup: {delete_error}");
+        }
+        return Err(e);
     }
 
     info!("VaulTLS was successfully set up.");
@@ -445,13 +452,14 @@ pub(crate) async fn import_ca(
     }
     // Keeps a concurrent publish from writing a CRL for the new CA before the imported one is saved
     let _guard = CRL_PUBLISH_LOCK.lock().await;
-    ca = state.db.insert_ca(ca).await?;
-    save_ca(&ca)?;
-
-    if let Some(imported_crl) = imported_crl {
-        state.db.insert_crl_revocations(ca.id, imported_crl.revocations).await?;
-        save_crl(imported_crl.der, ca.id)?;
-    }
+    let ca = insert_ca_and_publish(&state.db, ca, async |ca| {
+        save_ca(ca)?;
+        if let Some(imported_crl) = imported_crl {
+            state.db.insert_crl_revocations(ca.id, imported_crl.revocations).await?;
+            save_crl(imported_crl.der, ca.id)?;
+        }
+        Ok(())
+    }).await?;
 
     Ok(Json(ca.id))
 }
@@ -562,13 +570,33 @@ pub(crate) async fn create_ca(
         ca.predecessor_id = Some(predecessor_id);
     }
 
-    ca = state.db.insert_ca(ca).await?;
-    if ca.ca_type == CAType::TLS {
-        create_new_crl(&state.db, &state.settings, &mut ca).await?;
-    }
-    save_ca(&ca)?;
+    let ca = insert_ca_and_publish(&state.db, ca, async |ca| {
+        save_ca(ca)?;
+        if ca.ca_type == CAType::TLS {
+            create_new_crl(&state.db, &state.settings, ca).await?;
+        }
+        Ok(())
+    }).await?;
     Ok(Json(ca.id))
 }
+
+/// Inserts the CA, then runs `publish`, which saves its files. If that fails, the CA is deleted again, so
+/// a retry does not leave a duplicate behind. `publish` should save the CRL last, as it is not removed.
+async fn insert_ca_and_publish(
+    db: &VaulTLSDB,
+    ca: CA,
+    publish: impl AsyncFnOnce(&mut CA) -> Result<(), ApiError>,
+) -> Result<CA, ApiError> {
+    let mut ca = db.insert_ca(ca).await?;
+    if let Err(e) = publish(&mut ca).await {
+        if let Err(delete_error) = db.delete_ca(ca.id).await {
+            error!(ca_id = ca.id, "Could not remove a CA whose creation failed: {delete_error}");
+        }
+        return Err(e);
+    }
+    Ok(ca)
+}
+
 #[openapi(tag = "Certificates")]
 #[post("/certificates", format = "json", data = "<payload>")]
 /// Create a new certificate. Requires admin role.
