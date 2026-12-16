@@ -429,6 +429,27 @@ async fn test_create_new_ca() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_current_ca_download_is_chain_to_root() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    let root = X509::from_der(client.download_tls_ca_by_id(1).await?.contents.as_slice())?;
+    let intermediate_id = client.create_intermediate_ca("Intermediate").await?;
+    let intermediate = X509::from_der(client.download_tls_ca_by_id(intermediate_id).await?.contents.as_slice())?;
+
+    let chain = X509::stack_from_pem(&client.download_cert("ca").await?)?;
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[0].to_der()?, intermediate.to_der()?);
+    assert_eq!(chain[1].to_der()?, root.to_der()?);
+
+    let response = client.post(format!("/certificates/ca/{intermediate_id}/revoke")).dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+    let chain = X509::stack_from_pem(&client.download_cert("ca").await?)?;
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].to_der()?, root.to_der()?);
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_intermediate_ca_issues_and_downloads_certificate() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
     let ca_request = CreateCARequest {

@@ -13,7 +13,7 @@ use crate::acme::domain::is_valid_dns_name;
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
 use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
-use crate::certs::common::{get_password, save_ca, Certificate, CA};
+use crate::certs::common::{current_tls_ca_chain_pem, get_password, publish_current_tls_ca, save_ca, Certificate, CA};
 use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, crl_needs_renewal, renew_crl_if_needed, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
@@ -118,6 +118,7 @@ pub(crate) async fn setup(
         }
         return Err(e);
     }
+    publish_current_tls_ca(&state.db).await;
 
     info!("VaulTLS was successfully set up.");
 
@@ -460,6 +461,7 @@ pub(crate) async fn import_ca(
         }
         Ok(())
     }).await?;
+    publish_current_tls_ca(&state.db).await;
 
     Ok(Json(ca.id))
 }
@@ -577,6 +579,9 @@ pub(crate) async fn create_ca(
         }
         Ok(())
     }).await?;
+    if ca.ca_type == CAType::TLS {
+        publish_current_tls_ca(&state.db).await;
+    }
     Ok(Json(ca.id))
 }
 
@@ -807,8 +812,7 @@ async fn send_notification_email(state: &State<AppState>, user_id: i64, cert: &C
 pub(crate) async fn download_current_tls_ca(
     state: &State<AppState>
 ) -> Result<DownloadResponse, ApiError> {
-    let ca = state.db.get_latest_tls_ca().await?;
-    let pem = get_tls_pem(&ca)?;
+    let pem = current_tls_ca_chain_pem(&state.db).await?.ok_or(ApiError::NotFound(None))?;
     Ok(DownloadResponse::new(pem, "ca_certificate.pem"))
 }
 
@@ -926,6 +930,7 @@ pub(crate) async fn delete_ca(
         return Err(ApiError::BadRequest("The CA still has user certificates attached to it.".to_string()));
     }
     state.db.delete_ca(id).await?;
+    publish_current_tls_ca(&state.db).await;
     Ok(())
 }
 
@@ -959,6 +964,7 @@ pub(crate) async fn revoke_ca(
     state.db.increase_ca_crl_number(parent.id, parent.crl_number).await?;
 
     info!(ca_id = id, parent_ca_id = parent_id, "Intermediate CA revoked");
+    publish_current_tls_ca(&state.db).await;
 
     let db = state.db.clone();
     let mailer = state.mailer.clone();

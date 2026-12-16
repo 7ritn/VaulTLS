@@ -104,6 +104,8 @@ User certificates can be downloaded through the web interface.
 
 The current CA certificate to be integrated with your reverse proxy is available as a file at `/app/data/ca/ca.cert` 
 and as download via the API endpoint `/api/certificates/ca/download`.
+If the current CA is an intermediate, both contain the full chain up to the root CA, intermediate first.
+With nginx, raise `ssl_verify_depth` (default 1) to the number of CAs in the chain, for example `ssl_verify_depth 2;`.
 
 Further API documentation is available at the endpoint `/api`
 
