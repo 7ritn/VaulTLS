@@ -7,7 +7,7 @@ use anyhow::Result;
 use include_dir::{include_dir, Dir};
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use rusqlite_migration::{HookResult, MigrationsBuilder, M};
+use rusqlite_migration::{HookError, HookResult, MigrationsBuilder, M};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,10 +18,12 @@ use tracing::{debug, error, info, trace, warn};
 use crate::acme::types::{AcmeAccount, AcmeIdentifier, AdminAcmeOrder, AcmeOrderRow};
 use crate::auth::password_auth::Password;
 use crate::certs::common::{cert_data_from_raw, cert_data_serial, Certificate, CA};
+use crate::certs::crl::{back_up_crl, parse_stored_crl, retrieve_crl, save_crl};
 
 static MIGRATIONS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/migrations");
 /// Migration that creates the revocations table, backfilled by [`backfill_revocations`].
 const REVOCATIONS_MIGRATION: &str = "12-revocations";
+const STORED_CRL_REVOCATIONS_MIGRATION: &str = "15-storedcrlrevocations";
 
 const CA_COLUMNS: &str = "id, name, created_on, valid_until, type, certificate, key, crl_number, parent_id, \
     (SELECT r.revoked_at FROM revocations r WHERE r.revoked_ca_id = ca_certificates.id), predecessor_id";
@@ -145,14 +147,20 @@ impl VaulTLSDB {
     }
 
     fn migrate_database(conn: &mut Connection) -> Result<()> {
-        let up_sql = MIGRATIONS_DIR
-            .get_file(format!("{REVOCATIONS_MIGRATION}/up.sql"))
-            .and_then(|file| file.contents_utf8())
-            .expect("Failed to load revocations migration");
-        let migration_id: usize = REVOCATIONS_MIGRATION.split('-').next().and_then(|id| id.parse().ok())
-            .expect("Invalid revocations migration name");
+        let migration = |name: &str| {
+            let up_sql = MIGRATIONS_DIR
+                .get_file(format!("{name}/up.sql"))
+                .and_then(|file| file.contents_utf8())
+                .unwrap_or_else(|| panic!("Failed to load migration {name}"));
+            let id: usize = name.split('-').next().and_then(|id| id.parse().ok())
+                .unwrap_or_else(|| panic!("Invalid migration name {name}"));
+            (id, up_sql)
+        };
+        let (revocations_id, revocations_sql) = migration(REVOCATIONS_MIGRATION);
+        let (stored_crl_id, stored_crl_sql) = migration(STORED_CRL_REVOCATIONS_MIGRATION);
         let migrations = MigrationsBuilder::from_directory(&MIGRATIONS_DIR).expect("Failed to load migrations")
-            .edit(migration_id, move |_| M::up_with_hook(up_sql, backfill_revocations))
+            .edit(revocations_id, move |_| M::up_with_hook(revocations_sql, backfill_revocations))
+            .edit(stored_crl_id, move |_| M::up_with_hook(stored_crl_sql, copy_stored_crl_revocations))
             .finalize();
         migrations.to_latest(conn).expect("Failed to migrate database");
         debug!("Database migrated to latest version");
@@ -438,6 +446,16 @@ impl VaulTLSDB {
                 params![ca_id, serial, chrono::Utc::now().timestamp(), id]
             )?;
             Ok(inserted > 0)
+        })
+    }
+
+    /// Serials the CA already has an entry for are skipped, so importing the same CRL twice is harmless.
+    pub(crate) async fn insert_crl_revocations(&self, ca_id: i64, revocations: Vec<(Vec<u8>, i64)>) -> Result<usize> {
+        db_do!(self.pool, |conn: &Connection| {
+            let tx = conn.unchecked_transaction()?;
+            let inserted = insert_missing_revocations(&tx, ca_id, revocations)?;
+            tx.commit()?;
+            Ok(inserted)
         })
     }
 
@@ -1056,6 +1074,8 @@ fn order_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AcmeOrderRow>
 fn backfill_revocations(tx: &Transaction) -> HookResult {
     let mut stmt = tx.prepare("SELECT id, name, type, data, password, ca_id, revoked_at FROM user_certificates WHERE revoked_at IS NOT NULL")?;
     let mut rows = stmt.query([])?;
+    let mut unreadable = Vec::new();
+    let mut unreadable_ids = Vec::new();
     while let Some(row) = rows.next()? {
         let id: i64 = row.get("id")?;
         let name: Name = row.get("name")?;
@@ -1065,8 +1085,8 @@ fn backfill_revocations(tx: &Transaction) -> HookResult {
         let serial = match cert_data_serial(&data, &password.unwrap_or_default(), &name.to_string()) {
             Ok(serial) => serial,
             Err(e) => {
-                // Such a certificate already broke CRL generation of its CA, so skip it instead of refusing to start
-                error!("Could not read the serial number of revoked certificate {id}, it is not added to the CRL: {e}");
+                unreadable.push(format!("  - certificate {id} \"{name}\": {e}"));
+                unreadable_ids.push(id);
                 continue;
             }
         };
@@ -1076,6 +1096,78 @@ fn backfill_revocations(tx: &Transaction) -> HookResult {
         )?;
     }
 
+    // The next migration drops revoked_at, so skipping these would turn them back into active certificates
+    if !unreadable.is_empty() {
+        error!(
+            "The database upgrade stopped, and the database was left unchanged.\n\
+            The serial number of these revoked certificates cannot be read, so they cannot be kept as revoked:\n\
+            {}\n\
+            The previous version could not put them on a CRL or KRL either, so they were never published as revoked.\n\
+            To continue:\n\
+            \x20 1. Go back to the VaulTLS version you used before. Your data works with it unchanged.\n\
+            \x20 2. Delete the certificates listed above in the web UI. If one of them is still in use, stop trusting it\n\
+            \x20    in another way, for example by moving its users to a new CA.\n\
+            \x20 3. Upgrade again.\n\
+            Alternatively, with VaulTLS stopped and a backup of database.db3, delete them with\n\
+            \x20 sqlite3 database.db3 \"DELETE FROM user_certificates WHERE id IN ({});\"\n\
+            (an encrypted database needs sqlcipher and VAULTLS_DB_SECRET instead).",
+            unreadable.join("\n"),
+            unreadable_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", "),
+        );
+        return Err(HookError::Hook(format!("{} revoked certificates have unreadable serial numbers, see the error above", unreadable.len())));
+    }
+
     info!("Migrated revoked certificates to the revocations table");
+    Ok(())
+}
+
+fn insert_missing_revocations(conn: &Connection, ca_id: i64, revocations: Vec<(Vec<u8>, i64)>) -> rusqlite::Result<usize> {
+    let mut stmt = conn.prepare(
+        "INSERT INTO revocations (ca_id, serial, revoked_at) SELECT ?1, ?2, ?3 \
+         WHERE NOT EXISTS (SELECT 1 FROM revocations WHERE ca_id = ?1 AND serial = ?2)"
+    )?;
+    let mut inserted = 0;
+    for (serial, revoked_at) in revocations {
+        inserted += stmt.execute(params![ca_id, serial, revoked_at])?;
+    }
+    Ok(inserted)
+}
+
+/// Imported CRLs used to be stored as uploaded, without copying their entries into the revocations table,
+/// so renewing the CRL would drop them. Runs once, as VaulTLS's own CRLs must not become a source of
+/// revocations later: a revoke_ca that saved the parent CRL but failed to record it is meant to stay retryable.
+fn copy_stored_crl_revocations(tx: &Transaction) -> HookResult {
+    let mut stmt = tx.prepare("SELECT id, crl_number FROM ca_certificates WHERE type = ?1")?;
+    let cas: Vec<(i64, i64)> = stmt.query_map(params![CAType::TLS as u8], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+
+    for (ca_id, crl_number) in cas {
+        let crl_bytes = match retrieve_crl(ca_id) {
+            Ok(crl_bytes) => crl_bytes,
+            Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => continue,
+            Err(e) => return Err(HookError::Hook(format!("Could not read the CRL of CA {ca_id}: {e}"))),
+        };
+        let crl = match parse_stored_crl(&crl_bytes) {
+            Ok(crl) => crl,
+            Err(e) => {
+                // Clients could not read it either, so a fresh CRL loses nothing, but keep it for the admin
+                let backup_path = back_up_crl(ca_id).map_err(|e| HookError::Hook(format!("Could not back up the CRL of CA {ca_id}: {e}")))?;
+                error!(ca_id, backup_path, "Stored CRL is unreadable, moved it aside so a new one is signed: {e}");
+                continue;
+            }
+        };
+
+        let inserted = insert_missing_revocations(tx, ca_id, crl.revocations)?;
+        if inserted > 0 {
+            info!(ca_id, inserted, "Copied revocations from stored CRL");
+        }
+        if crl.crl_number > crl_number {
+            tx.execute("UPDATE ca_certificates SET crl_number = ?1 WHERE id = ?2", params![crl.crl_number, ca_id])?;
+        }
+        // Imported PEM CRLs were stored as PEM, but the file is served as DER
+        if crl.der != crl_bytes {
+            save_crl(crl.der, ca_id).map_err(|e| HookError::Hook(format!("Could not save the CRL of CA {ca_id}: {e}")))?;
+        }
+    }
     Ok(())
 }
