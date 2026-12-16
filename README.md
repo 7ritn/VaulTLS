@@ -156,7 +156,7 @@ be accessed. Furthermore, VaulTLS hosts the CRL file directory under port 2277. 
 In combination with the CRL Distribution Point extension, you can specify the URL from where the CRL files are
 available for automatic validation. Specify URL using the `VAULTLS_CRL_DP_URL` env variable.
 A CRL is valid for the configured CRL validity (7 days by default, at least 2 hours). VaulTLS checks all CRLs at startup and every hour
-and re-signs a CRL once less than half of its validity remains, so the stored files never expire. Validators that
+(every quarter of the validity if that is shorter) and re-signs a CRL once less than half of its validity remains, so the stored files never expire. Validators that
 load CRL files locally (e.g. nginx `ssl_crl`) must reload them more often than half the validity.
 
 ### SSH Certificates

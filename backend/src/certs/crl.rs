@@ -6,7 +6,7 @@ use anyhow::anyhow;
 use rcgen::{CertificateRevocationListParams, Issuer, KeyIdMethod, KeyPair, RevocationReason, RevokedCertParams, SerialNumber};
 use time::{Duration, OffsetDateTime};
 use tokio::sync::Mutex;
-use tokio::time::{interval, MissedTickBehavior};
+use tokio::time::sleep;
 use tracing::{info, warn};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::extensions::ParsedExtension;
@@ -22,7 +22,7 @@ use crate::settings::Settings;
 /// the same CA could overwrite each other's list with one that misses a revocation, or reuse a CRL number.
 pub(crate) static CRL_PUBLISH_LOCK: Mutex<()> = Mutex::const_new(());
 
-const CRL_RENEWAL_CHECK_INTERVAL: StdDuration = StdDuration::from_secs(60 * 60);
+const MAX_CRL_RENEWAL_CHECK_INTERVAL: StdDuration = StdDuration::from_secs(60 * 60);
 
 /// A CRL is renewed once less than half of the configured validity remains, so validators that cache
 /// it until nextUpdate always get a fresh one in time.
@@ -64,14 +64,17 @@ pub(crate) async fn renew_all_crls(db: &VaulTLSDB, settings: &Settings) {
 
 pub(crate) async fn watch_crls(db: VaulTLSDB, settings: Settings) {
     info!("Starting CRL renewal watcher.");
-    let mut ticker = interval(CRL_RENEWAL_CHECK_INTERVAL);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    // The first tick fires immediately, but startup already ran a renewal
-    ticker.tick().await;
+    // Startup already ran a renewal, so wait before the first check
     loop {
-        ticker.tick().await;
+        sleep(crl_renewal_check_interval(settings.get_crl_next_update_hours())).await;
         renew_all_crls(&db, &settings).await;
     }
+}
+
+/// A CRL is renewed at the first check after half its validity has passed, so with a check every quarter
+/// of the validity, at least a quarter of it remains when the renewed CRL replaces the old one.
+fn crl_renewal_check_interval(crl_next_update_hours: i64) -> StdDuration {
+    StdDuration::from_secs(crl_next_update_hours.unsigned_abs() * 60 * 60 / 4).min(MAX_CRL_RENEWAL_CHECK_INTERVAL)
 }
 
 pub(crate) async fn create_new_crl(db: &VaulTLSDB, settings: &Settings, ca: &mut CA) -> Result<Vec<u8>, ApiError> {

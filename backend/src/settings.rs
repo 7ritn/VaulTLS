@@ -153,7 +153,7 @@ pub(crate) struct Common {
 
 fn default_crl_hours() -> i64 { 7 * 24 }
 
-/// CRLs are checked hourly and renewed at half their validity, so anything shorter can expire between checks.
+/// CRLs are checked every quarter of their validity, so this keeps that at 30 minutes or more.
 pub(crate) const MIN_CRL_NEXT_UPDATE_HOURS: i64 = 2;
 /// Keeps nextUpdate well inside the range `time` and X.509 GeneralizedTime can represent.
 pub(crate) const MAX_CRL_NEXT_UPDATE_HOURS: i64 = 10 * 365 * 24;
