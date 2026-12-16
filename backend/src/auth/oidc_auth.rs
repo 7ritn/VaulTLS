@@ -119,7 +119,7 @@ impl OidcAuth {
         // Use claims from userinfo instead
         let oidc_id = userinfo.subject();
         let Some(user_email) = userinfo.email().map(|email| email.to_string()) else { return Err(anyhow!("No user email")) };
-        let email_verified = userinfo.email_verified().unwrap_or(false);
+        let email_verified = userinfo.email_verified().or(claims.email_verified()).unwrap_or(false);
 
         let user_name = if let Some(name) = userinfo.preferred_username() {
             name.to_string()
