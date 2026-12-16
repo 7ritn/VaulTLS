@@ -1074,6 +1074,8 @@ fn order_row_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AcmeOrderRow>
 fn backfill_revocations(tx: &Transaction) -> HookResult {
     let mut stmt = tx.prepare("SELECT id, name, type, data, password, ca_id, revoked_at FROM user_certificates WHERE revoked_at IS NOT NULL")?;
     let mut rows = stmt.query([])?;
+    let mut unreadable = Vec::new();
+    let mut unreadable_ids = Vec::new();
     while let Some(row) = rows.next()? {
         let id: i64 = row.get("id")?;
         let name: Name = row.get("name")?;
@@ -1083,8 +1085,8 @@ fn backfill_revocations(tx: &Transaction) -> HookResult {
         let serial = match cert_data_serial(&data, &password.unwrap_or_default(), &name.to_string()) {
             Ok(serial) => serial,
             Err(e) => {
-                // Such a certificate already broke CRL generation of its CA, so skip it instead of refusing to start
-                error!("Could not read the serial number of revoked certificate {id}, it is not added to the CRL: {e}");
+                unreadable.push(format!("  - certificate {id} \"{name}\": {e}"));
+                unreadable_ids.push(id);
                 continue;
             }
         };
@@ -1092,6 +1094,27 @@ fn backfill_revocations(tx: &Transaction) -> HookResult {
             "INSERT INTO revocations (ca_id, serial, revoked_at, revoked_user_cert_id) VALUES (?1, ?2, ?3, ?4)",
             params![row.get::<_, i64>("ca_id")?, serial, row.get::<_, i64>("revoked_at")?, id],
         )?;
+    }
+
+    // The next migration drops revoked_at, so skipping these would turn them back into active certificates
+    if !unreadable.is_empty() {
+        error!(
+            "The database upgrade stopped, and the database was left unchanged.\n\
+            The serial number of these revoked certificates cannot be read, so they cannot be kept as revoked:\n\
+            {}\n\
+            The previous version could not put them on a CRL or KRL either, so they were never published as revoked.\n\
+            To continue:\n\
+            \x20 1. Go back to the VaulTLS version you used before. Your data works with it unchanged.\n\
+            \x20 2. Delete the certificates listed above in the web UI. If one of them is still in use, stop trusting it\n\
+            \x20    in another way, for example by moving its users to a new CA.\n\
+            \x20 3. Upgrade again.\n\
+            Alternatively, with VaulTLS stopped and a backup of database.db3, delete them with\n\
+            \x20 sqlite3 database.db3 \"DELETE FROM user_certificates WHERE id IN ({});\"\n\
+            (an encrypted database needs sqlcipher and VAULTLS_DB_SECRET instead).",
+            unreadable.join("\n"),
+            unreadable_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", "),
+        );
+        return Err(HookError::Hook(format!("{} revoked certificates have unreadable serial numbers, see the error above", unreadable.len())));
     }
 
     info!("Migrated revoked certificates to the revocations table");
