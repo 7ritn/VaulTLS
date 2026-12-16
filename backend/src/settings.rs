@@ -300,12 +300,14 @@ impl OIDC {
             let auth_url = env::var("VAULTLS_OIDC_AUTH_URL")?;
             let callback_url = env::var("VAULTLS_OIDC_CALLBACK_URL")?;
             let additional_audiences = helper::env_var_vec("VAULTLS_OIDC_ADDITIONAL_AUDIENCES");
-            let skip_email_verification = env::var("VAULTLS_OIDC_SKIP_EMAIL_VERIFICATION").is_ok_and(|v| v == "true");
-            Ok(OIDC{ id, secret, auth_url, callback_url, additional_audiences, skip_email_verification})
+            Ok(OIDC{ id, secret, auth_url, callback_url, additional_audiences, skip_email_verification: self.skip_email_verification })
         };
 
         if let Ok(oidc_env) = get_env() {
             *self = oidc_env;
+        }
+        if let Ok(skip) = env::var("VAULTLS_OIDC_SKIP_EMAIL_VERIFICATION") {
+            self.skip_email_verification = skip == "true";
         }
     }
 }
