@@ -60,5 +60,6 @@ time = "0.3.55"
 base64 = "0.23.1"
 
 [dev-dependencies]
+plist = { version = "1.10.0", default-features = false }
 rustls = { version = "0.23.43", features = ["aws-lc-rs"] }
 tokio-rustls = "0.26.6"

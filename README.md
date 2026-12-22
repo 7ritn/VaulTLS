@@ -134,6 +134,18 @@ Certificates downloaded come in the PKCS#12 file format. They are a bundle consi
 
 Passwords are stored in the database and retrieved from the web interface only when the user clicks on view password.
 
+### Apple Configuration Profiles
+TLS client certificates can also be downloaded as a configuration profile (`.mobileconfig`) for iPhone, iPad and Mac, from the certificate list or via `GET /api/certificates/<id>/profile?variant=minimal|complete`. There are two variants, which can be switched on and off on the settings page:
+
+| Variant    | Content                                                                                           | Default |
+|------------|---------------------------------------------------------------------------------------------------|---------|
+| `minimal`  | The PKCS#12 file. The device asks for its password during the installation.                       | on      |
+| `complete` | The PKCS#12 file with its password, the root CA and, if one issued the certificate, the intermediate CA | off     |
+
+A complete profile contains the password in clear text and adds the root CA to the device, so treat the file like the private key itself. It is only available if the stored CA really issued the certificate, which may not be the case for imported certificates.
+
+Profiles are not signed, so the devices show them as unsigned. Installing the profile of the same certificate again replaces the previous one.
+
 ### TLS Server Certificates
 VaulTLS also has support for server certificates.
 The user flow remains quite similar with the difference that SAN entries can be specified. Entries that are IPv4 or IPv6 addresses (e.g. `192.168.1.1`) are added as IP SANs, all others as DNS SANs.

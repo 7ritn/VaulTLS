@@ -122,6 +122,13 @@
       "confirm": "Are you sure you want to delete the certificate {name}?",
       "disclaimer": "Disclaimer: Deleting the certificate does not revoke it, so it stays valid until expiry. Revoke it first if it should no longer be trusted. A revoked certificate stays on the CRL/KRL after deletion."
     },
+    "appleProfile": {
+      "minimal": "Apple profile",
+      "minimalHelp": "Configuration profile for iPhone, iPad and Mac. The device asks for the certificate password.",
+      "complete": "Apple profile (complete)",
+      "title": "Apple profile for {name}",
+      "warning": "This file contains the certificate password in clear text and adds the root CA to the device's trusted certificates. Keep it private and delete it after the installation."
+    },
     "issuerRevoked": "Issuer revoked",
     "renewalFailed": "Automatic renewal failed: {error}"
   },
@@ -209,7 +216,11 @@
       "crlWeeks": "Week(s)",
       "defaultLanguage": "Default Language",
       "clientEmailSan": "Include user email in client certificates",
-      "clientEmailSanHelp": "Adds the owner's email address as a SAN entry. Applies to new certificates; renewals keep the choice of the original certificate."
+      "clientEmailSanHelp": "Adds the owner's email address as a SAN entry. Applies to new certificates; renewals keep the choice of the original certificate.",
+      "appleProfileMinimal": "Offer Apple profiles",
+      "appleProfileMinimalHelp": "Lets users download TLS client certificates as a configuration profile (.mobileconfig) for iPhone, iPad and Mac.",
+      "appleProfileComplete": "Offer complete Apple profiles",
+      "appleProfileCompleteHelp": "These profiles also contain the certificate password in clear text and install the root CA."
     },
     "mail": {
       "heading": "Mail",

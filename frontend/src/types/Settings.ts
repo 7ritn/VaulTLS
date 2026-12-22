@@ -16,6 +16,8 @@ export interface Settings {
         crl_next_update_hours: number;
         default_language: string;
         client_email_san: boolean;
+        apple_profile_minimal: boolean;
+        apple_profile_complete: boolean;
     },
     mail: {
         smtp_host: string,

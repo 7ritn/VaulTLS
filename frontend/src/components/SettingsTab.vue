@@ -87,6 +87,32 @@
             </label>
             <div class="form-text">{{ $t('settings.common.clientEmailSanHelp') }}</div>
           </div>
+          <div class="mb-3 form-check form-switch">
+            <input
+                type="checkbox"
+                class="form-check-input"
+                id="common-apple-profile-minimal"
+                v-model="settings.common.apple_profile_minimal"
+                role="switch"
+            />
+            <label class="form-check-label" for="common-apple-profile-minimal">
+              {{ $t('settings.common.appleProfileMinimal') }}
+            </label>
+            <div class="form-text">{{ $t('settings.common.appleProfileMinimalHelp') }}</div>
+          </div>
+          <div class="mb-3 form-check form-switch">
+            <input
+                type="checkbox"
+                class="form-check-input"
+                id="common-apple-profile-complete"
+                v-model="settings.common.apple_profile_complete"
+                role="switch"
+            />
+            <label class="form-check-label" for="common-apple-profile-complete">
+              {{ $t('settings.common.appleProfileComplete') }}
+            </label>
+            <div class="form-text">{{ $t('settings.common.appleProfileCompleteHelp') }}</div>
+          </div>
         </div>
       </div>
 

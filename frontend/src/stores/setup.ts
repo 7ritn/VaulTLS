@@ -15,6 +15,8 @@ export const useSetupStore = defineStore('setup',  {
         isSetup: false as boolean,
         oidcUrl: null as string | null,
         passwordAuthEnabled: false as boolean,
+        appleProfileMinimal: false as boolean,
+        appleProfileComplete: false as boolean,
         version: null as string | null,
         isInitialized: false as boolean
     }),
@@ -29,6 +31,8 @@ export const useSetupStore = defineStore('setup',  {
                 this.isSetup = isSetupResponse.setup;
                 this.oidcUrl = isSetupResponse.oidc;
                 this.passwordAuthEnabled = isSetupResponse.password;
+                this.appleProfileMinimal = isSetupResponse.apple_profile_minimal;
+                this.appleProfileComplete = isSetupResponse.apple_profile_complete;
                 this.version = versionResponse;
                 this.isInitialized = true;
                 applyDefaultLanguage(isSetupResponse.default_language);
@@ -40,6 +44,8 @@ export const useSetupStore = defineStore('setup',  {
             this.isSetup = isSetupResponse.setup;
             this.oidcUrl = isSetupResponse.oidc;
             this.passwordAuthEnabled = isSetupResponse.password;
+            this.appleProfileMinimal = isSetupResponse.apple_profile_minimal;
+            this.appleProfileComplete = isSetupResponse.apple_profile_complete;
             applyDefaultLanguage(isSetupResponse.default_language);
         }
     },
