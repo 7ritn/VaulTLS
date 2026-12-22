@@ -10,6 +10,7 @@ use rocket_okapi::settings::UrlObject;
 use tokio::sync::Mutex;
 use tracing::{debug, info, trace};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::LevelFilter;
 use crate::acme::admin::*;
 use crate::api::*;
 use crate::auth::oidc_auth::OidcAuth;
@@ -61,6 +62,11 @@ pub async fn create_rocket() -> Rocket<Build> {
             _ => filter.add_directive("vaultls=info".parse().unwrap())
         }
     } else { filter.add_directive("vaultls=info".parse().unwrap()) };
+
+    // At debug level Rocket logs all request headers, which would include API tokens
+    if filter.max_level_hint().is_none_or(|level| level > LevelFilter::INFO) {
+        filter = filter.add_directive("rocket::server=info".parse().unwrap());
+    }
 
     let fmt = tracing_subscriber::fmt().with_env_filter(filter);
     if env::var("VAULTLS_LOG_FORMAT").as_deref() == Ok("json") {
@@ -219,7 +225,10 @@ pub async fn create_rocket() -> Rocket<Build> {
                 get_acme_accounts,
                 create_acme_account,
                 update_acme_account,
-                delete_acme_account
+                delete_acme_account,
+                get_api_tokens,
+                create_api_token,
+                delete_api_token
             ],
         )
         .mount("/api/acme", acme::protocol_routes())
@@ -311,7 +320,15 @@ pub async fn create_test_rocket() -> Rocket<Build> {
                 get_users,
                 create_user,
                 delete_user,
-                update_user
+                update_user,
+                get_acme_orders,
+                get_acme_accounts,
+                create_acme_account,
+                update_acme_account,
+                delete_acme_account,
+                get_api_tokens,
+                create_api_token,
+                delete_api_token
             ],
         )
 }

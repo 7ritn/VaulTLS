@@ -1,4 +1,5 @@
 use crate::constants::{DB_FILE_PATH, TEMP_DB_FILE_PATH};
+use crate::data::api::ApiToken;
 use crate::data::enums::{CAType, CertificateRenewMethod, UserRole};
 use crate::data::objects::{Name, User};
 use crate::helper::get_secret;
@@ -24,6 +25,9 @@ static MIGRATIONS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/migrations");
 /// Migration that creates the revocations table, backfilled by [`backfill_revocations`].
 const REVOCATIONS_MIGRATION: &str = "12-revocations";
 const STORED_CRL_REVOCATIONS_MIGRATION: &str = "15-storedcrlrevocations";
+
+/// `last_used_on` of an API token is written at most this often
+const API_TOKEN_LAST_USED_INTERVAL_MS: i64 = 60 * 1000;
 
 const CA_COLUMNS: &str = "id, name, created_on, valid_until, type, certificate, key, crl_number, parent_id, \
     (SELECT r.revoked_at FROM revocations r WHERE r.revoked_ca_id = ca_certificates.id), predecessor_id";
@@ -658,6 +662,69 @@ impl VaulTLSDB {
         })
     }
 
+    /// Insert a new API token, returns its id. Only takes the hash, the token itself is never stored.
+    pub(crate) async fn insert_api_token(
+        &self,
+        name: String,
+        user_id: i64,
+        token_hash: [u8; 32],
+        created_on: i64,
+        expires_on: i64,
+    ) -> Result<i64> {
+        db_do!(self.pool, |conn: &Connection| {
+            conn.execute(
+                "INSERT INTO api_tokens (name, user_id, token_hash, created_on, expires_on) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![name, user_id, token_hash, created_on, expires_on],
+            )?;
+            Ok(conn.last_insert_rowid())
+        })
+    }
+
+    /// Return all API tokens, without their hashes
+    pub(crate) async fn get_all_api_tokens(&self) -> Result<Vec<ApiToken>> {
+        db_do!(self.pool, |conn: &Connection| {
+            let mut stmt = conn.prepare("SELECT id, name, user_id, created_on, expires_on, last_used_on FROM api_tokens ORDER BY id")?;
+            let query = stmt.query([])?;
+            Ok(query.map(|row| {
+                    Ok(ApiToken {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        user_id: row.get(2)?,
+                        created_on: row.get(3)?,
+                        expires_on: row.get(4)?,
+                        last_used_on: row.get(5)?,
+                    })
+                })
+                .collect()?)
+        })
+    }
+
+    /// Delete an API token, returns false if it does not exist
+    pub(crate) async fn delete_api_token(&self, id: i64) -> Result<bool> {
+        db_do!(self.pool, |conn: &Connection| {
+            Ok(conn.execute("DELETE FROM api_tokens WHERE id=?1", params![id])? > 0)
+        })
+    }
+
+    /// Return the id and current role of the user an unexpired API token belongs to
+    pub(crate) async fn authenticate_api_token(&self, token_hash: [u8; 32], now: i64) -> Result<Option<(i64, UserRole)>> {
+        db_do!(self.pool, |conn: &Connection| {
+            let token: Option<(i64, Option<i64>, i64, UserRole)> = conn.query_row(
+                "SELECT t.id, t.last_used_on, u.id, u.role FROM api_tokens t JOIN users u ON u.id = t.user_id \
+                 WHERE t.token_hash = ?1 AND t.expires_on > ?2",
+                params![token_hash, now],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            ).optional()?;
+            let Some((id, last_used_on, user_id, role)) = token else { return Ok(None) };
+
+            if last_used_on.is_none_or(|last_used_on| now - last_used_on >= API_TOKEN_LAST_USED_INTERVAL_MS)
+                && let Err(e) = conn.execute("UPDATE api_tokens SET last_used_on = ?1 WHERE id = ?2", params![now, id]) {
+                warn!(token_id = id, "Could not record the use of an API token: {e}");
+            }
+            Ok(Some((user_id, role)))
+        })
+    }
+
     pub(crate) async fn insert_acme_account(
         &self,
         name: String,
@@ -1170,4 +1237,85 @@ fn copy_stored_crl_revocations(tx: &Transaction) -> HookResult {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::api_token::{generate_api_token, hash_api_token};
+
+    async fn db_with_user() -> (VaulTLSDB, i64) {
+        let db = VaulTLSDB::new(false, true).unwrap();
+        let user = db.insert_user(User {
+            id: -1,
+            name: "test".to_string(),
+            email: "test@example.com".to_string(),
+            password_hash: None,
+            oidc_id: None,
+            role: UserRole::Admin,
+        }).await.unwrap();
+        (db, user.id)
+    }
+
+    async fn last_used_on(db: &VaulTLSDB) -> Option<i64> {
+        db.get_all_api_tokens().await.unwrap()[0].last_used_on
+    }
+
+    #[tokio::test]
+    async fn api_token_expires() {
+        let (db, user_id) = db_with_user().await;
+        let hash = hash_api_token(&generate_api_token());
+        db.insert_api_token("ci".to_string(), user_id, hash, 0, 1000).await.unwrap();
+
+        assert_eq!(db.authenticate_api_token(hash, 999).await.unwrap(), Some((user_id, UserRole::Admin)));
+        assert_eq!(db.authenticate_api_token(hash, 1000).await.unwrap(), None);
+        assert_eq!(db.authenticate_api_token(hash_api_token("vtls_wrong"), 999).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn api_token_last_use_is_written_at_most_once_a_minute() {
+        let (db, user_id) = db_with_user().await;
+        let hash = hash_api_token(&generate_api_token());
+        db.insert_api_token("ci".to_string(), user_id, hash, 0, 1_000_000).await.unwrap();
+        assert_eq!(last_used_on(&db).await, None);
+
+        for (now, expected) in [(1_000, 1_000), (60_999, 1_000), (61_000, 61_000)] {
+            db.authenticate_api_token(hash, now).await.unwrap().unwrap();
+            assert_eq!(last_used_on(&db).await, Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_user_deletes_its_api_tokens() {
+        let (db, user_id) = db_with_user().await;
+        let hash = hash_api_token(&generate_api_token());
+        db.insert_api_token("ci".to_string(), user_id, hash, 0, 1000).await.unwrap();
+
+        db.delete_user(user_id).await.unwrap();
+        assert!(db.get_all_api_tokens().await.unwrap().is_empty());
+
+        // SQLite reuses the id of the deleted user, the token must not work for the new one
+        let (name, email) = ("new".to_string(), "new@example.com".to_string());
+        let new_user = db.insert_user(User { id: -1, name, email, password_hash: None, oidc_id: None, role: UserRole::Admin }).await.unwrap();
+        assert_eq!(new_user.id, user_id);
+        assert_eq!(db.authenticate_api_token(hash, 1).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn database_does_not_contain_the_api_token() {
+        let (db, user_id) = db_with_user().await;
+        let token = generate_api_token();
+        db.insert_api_token("name-of-the-token".to_string(), user_id, hash_api_token(&token), 0, 1000).await.unwrap();
+        db.authenticate_api_token(hash_api_token(&token), 1).await.unwrap().unwrap();
+
+        let path = std::env::temp_dir().join(format!("vaultls-test-{}.db3", uuid::Uuid::new_v4()));
+        db.pool.get().unwrap().execute("VACUUM INTO ?1", params![path.to_str().unwrap()]).unwrap();
+        let content = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+
+        let contains = |needle: &[u8]| content.windows(needle.len()).any(|window| window == needle);
+        assert!(contains(b"name-of-the-token"));
+        assert!(contains(&hash_api_token(&token)));
+        assert!(!contains(token.strip_prefix("vtls_").unwrap().as_bytes()));
+    }
 }
