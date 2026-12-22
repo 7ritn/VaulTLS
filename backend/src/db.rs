@@ -468,6 +468,19 @@ impl VaulTLSDB {
         })
     }
 
+    /// Returns when the serial of a CA was revoked, or `None` if it is not revoked.
+    /// The serial has no leading zeros. Only the serial 0 may be stored with one, depending on how it was read.
+    pub(crate) async fn get_revocation_time(&self, ca_id: i64, serial: Vec<u8>) -> Result<Option<i64>> {
+        db_do!(self.pool, |conn: &Connection| {
+            let padded_serial = [&[0], serial.as_slice()].concat();
+            Ok(conn.query_row(
+                "SELECT MIN(revoked_at) FROM revocations WHERE ca_id = ?1 AND serial IN (?2, ?3)",
+                params![ca_id, serial, padded_serial],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// Add a new user to the database
     pub(crate) async fn insert_user(&self, mut user: User) -> Result<User> {
         db_do!(self.pool, |conn: &Connection| {

@@ -51,6 +51,7 @@ ssh-key = { version = "0.6.7", features = ["ed25519", "alloc", "serde", "encrypt
 rand = "0.10.3"
 zip = "9.1.0"
 x509-parser = "0.18.1"
+yasna = { version = "0.6.0", features = ["time"] }
 rand_core = "0.10.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls"] }
 hickory-resolver = { version = "0.26.3", features = ["tokio", "system-config", "tls-ring", "rustls-platform-verifier"] }

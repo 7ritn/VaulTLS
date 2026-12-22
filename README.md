@@ -159,6 +159,26 @@ A CRL is valid for the configured CRL validity (7 days by default, at least 2 ho
 (every quarter of the validity if that is shorter) and re-signs a CRL once less than half of its validity remains, so the stored files never expire. Validators that
 load CRL files locally (e.g. nginx `ssl_crl`) must reload them more often than half the validity.
 
+### Online Certificate Status Protocol (OCSP)
+VaulTLS can also answer OCSP requests for its TLS CAs, so a validator can ask for the status of a single certificate instead of loading a CRL.
+This is off by default. To enable it, set the `VAULTLS_OCSP_URL` env variable to the URL under which port 2277 is reachable for your validators,
+e.g. `http://pki.example.com`. New TLS certificates (client, server, ACME and intermediate CAs) then contain the URL of the responder,
+`<VAULTLS_OCSP_URL>/ocsp/<id of the issuing CA>`. Existing certificates do not change, they have to be renewed to get it.
+
+The responder needs no authentication, like the CRLs. A revocation counts from the next request on, but validators may cache an answer for up to one hour.
+Certificates that are not revoked are reported as `good`, even if VaulTLS does not know them, as with a CRL. For a revoked intermediate CA, its parent
+reports the revocation, and the responder no longer answers for the certificates the intermediate CA issued.
+
+Responses are signed with the key of the CA for every request. If port 2277 is public, consider a rate limit in your reverse proxy.
+
+For example, nginx checks client certificates with OCSP as follows. It takes the URL from the certificate, and needs a `resolver` if the URL contains a hostname:
+```nginx
+ssl_client_certificate /etc/nginx/ca.pem;
+ssl_verify_client on;
+ssl_ocsp on;
+resolver 192.168.1.1;
+```
+
 ### SSH Certificates
 VaulTLS also supports SSH certificates. To use these you must manually create a new SSH CA in the CA tab. Since SSH does not provide a bundled file format to store the private key and certificate, the file is provided as a ZIP archive.
 
