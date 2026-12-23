@@ -124,6 +124,8 @@ def test_create_ca_and_certificate_with_ca_verification(page):
     page.wait_for_url("**/ca")
     assert "Certificate Authorities" in page.locator("h1").inner_text()
 
+    # The table is filled asynchronously, so wait for it before counting
+    page.locator("table tbody tr").first.wait_for()
     initial_ca_count = count_table_data_rows(page, "table")
 
     page.click("#CreateCAButton")
@@ -141,6 +143,8 @@ def test_create_ca_and_certificate_with_ca_verification(page):
     page.goto("http://127.0.0.1/overview")
     page.wait_for_url("**/overview")
 
+    # The table is filled asynchronously, so wait for it before counting
+    page.locator(".active-certs tbody tr").first.wait_for()
     initial_cert_count = count_table_data_rows(page)
 
     page.click("button:has-text('Create New Certificate')")
