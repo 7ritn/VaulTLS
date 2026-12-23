@@ -474,6 +474,11 @@ async fn test_intermediate_ca_issues_and_downloads_certificate() -> Result<()> {
     let root_pem = client.download_cert("ca/1").await?;
     let root_certificate = X509::from_pem(&root_pem)?;
 
+    let current_chain = X509::stack_from_pem(&client.download_cert("ca").await?)?;
+    assert_eq!(current_chain.len(), 2);
+    assert_eq!(current_chain[0].to_der()?, downloaded_intermediate.to_der()?);
+    assert_eq!(current_chain[1].to_der()?, root_certificate.to_der()?);
+
     let root_public_key = root_certificate.public_key()?;
     let intermediate_public_key = intermediate_certificate.public_key()?;
     assert!(downloaded_intermediate.verify(&root_public_key)?);
@@ -558,6 +563,10 @@ async fn test_revoke_intermediate_ca_updates_parent_crl() -> Result<()> {
 
     let certificate = client.create_client_cert(None, None, None).await?;
     assert_eq!(certificate.ca_id, 1);
+
+    let current_chain = X509::stack_from_pem(&client.download_cert("ca").await?)?;
+    assert_eq!(current_chain.len(), 1);
+    assert_eq!(current_chain[0].to_pem()?, client.download_cert("ca/1").await?);
 
     Ok(())
 }
