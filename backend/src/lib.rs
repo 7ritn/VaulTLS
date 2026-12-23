@@ -321,3 +321,9 @@ pub async fn run_expiry_check_once(rocket: &Rocket<rocket::Orbit>) {
     let state = rocket.state::<AppState>().expect("AppState is managed");
     crate::notification::notifier::check_expiring_certs(&state.db, state.mailer.clone()).await;
 }
+
+#[cfg(feature = "test-mode")]
+pub async fn set_stored_password(rocket: &Rocket<rocket::Orbit>, email: &str, stored_password: String) {
+    let state = rocket.state::<AppState>().expect("AppState is managed");
+    state.db.set_stored_password(email.to_string(), stored_password).await.expect("Failed to set password");
+}

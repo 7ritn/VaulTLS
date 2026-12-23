@@ -1,5 +1,7 @@
 use crate::common::constants::*;
 use anyhow::Result;
+use argon2::PasswordHasher;
+use vaultls::constants::ARGON2;
 use openssl::pkcs12::Pkcs12;
 use rocket::http::{ContentType, Status};
 use rocket::local::asynchronous::Client;
@@ -400,6 +402,11 @@ impl VaulTLSClient {
 
     pub(crate) async fn run_expiry_check(&self) {
         vaultls::run_expiry_check_once(self.rocket()).await;
+    }
+
+    pub(crate) async fn store_v1_password(&self, email: &str, password: &str) {
+        let hash = ARGON2.hash_password(password.as_bytes()).expect("hash_password");
+        vaultls::set_stored_password(self.rocket(), email, format!("v1{hash}")).await;
     }
 
     pub(crate) async fn try_login(&self, user_email: &str, user_password: &str) -> Result<(Status, String)> {

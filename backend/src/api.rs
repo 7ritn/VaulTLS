@@ -140,6 +140,10 @@ pub(crate) async fn login(
         warn!(user=login_req_opt.email, "Invalid email");
         ApiError::Unauthorized(Some("Invalid credentials".to_string()))
     })?;
+    if let Some(password_hash) = &user.password_hash && password_hash.is_outdated() {
+        warn!(user=user.name, "Password hash is outdated and needs a reset");
+        return Err(ApiError::Unauthorized(Some("Invalid credentials".to_string())))
+    }
     if let Some(password_hash) = user.password_hash && password_hash.verify(&login_req_opt.password) {
         let jwt_key = state.settings.get_jwt_key()?;
         let token = generate_token(&jwt_key, user.id, user.role)?;
