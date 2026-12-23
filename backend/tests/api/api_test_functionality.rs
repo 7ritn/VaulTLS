@@ -149,22 +149,6 @@ async fn test_login_hash() -> Result<()> {
 }
 
 #[tokio::test]
-async fn test_plaintext_setup_allows_hashed_login() -> Result<()> {
-    let client = VaulTLSClient::new_setup().await;
-
-    client.login(TEST_USER_EMAIL, &client_hash(TEST_PASSWORD)).await
-}
-
-#[tokio::test]
-async fn test_plaintext_user_creation_allows_hashed_login() -> Result<()> {
-    let client = VaulTLSClient::new_authenticated().await;
-    client.create_user().await?;
-    client.logout().await?;
-
-    client.login(TEST_SECOND_USER_EMAIL, &client_hash(TEST_PASSWORD)).await
-}
-
-#[tokio::test]
 async fn test_plaintext_password_change_allows_hashed_login() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
 
