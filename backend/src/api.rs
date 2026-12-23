@@ -13,13 +13,14 @@ use crate::acme::domain::is_valid_dns_name;
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
 use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
+use crate::certs::apple_profile::{build_profile, profile_file_name, ProfileCAs};
 use crate::certs::common::{get_password, save_ca, Certificate, CA};
 use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, crl_needs_renewal, renew_crl_if_needed, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
 use crate::constants::VAULTLS_VERSION;
-use crate::data::api::{CallbackQuery, CertificatePassword, ChangePasswordRequest, CreateCARequest, CreateUserCertificateRequest, CreateUserRequest, DownloadResponse, ImportCARequest, ImportUserCertificateRequest, IsSetupResponse, LoginRequest, SetCAPredecessorRequest, SetupRequest};
-use crate::data::enums::{CAType, CertificateType, DataFormat, KeyAlgorithm, PasswordRule, TimespanUnit, UserRole};
+use crate::data::api::{CallbackQuery, CertificatePassword, ChangePasswordRequest, CreateCARequest, CreateUserCertificateRequest, CreateUserRequest, DownloadResponse, ImportCARequest, ImportUserCertificateRequest, IsSetupResponse, LoginRequest, ProfileResponse, SetCAPredecessorRequest, SetupRequest};
+use crate::data::enums::{CAType, CertificateType, DataFormat, KeyAlgorithm, PasswordRule, ProfileVariant, TimespanUnit, UserRole};
 use crate::data::error::ApiError;
 use crate::data::objects::{AppState, Name, User};
 use crate::db::VaulTLSDB;
@@ -49,6 +50,8 @@ pub(crate) async fn is_setup(
         password: has_password,
         oidc: oidc_url,
         default_language,
+        apple_profile_minimal: state.settings.get_apple_profile_minimal(),
+        apple_profile_complete: state.settings.get_apple_profile_complete(),
     }))
 }
 
@@ -879,6 +882,48 @@ pub(crate) async fn download_certificate(
     };
 
     Ok(DownloadResponse::new(certificate.data.into_bytes(), &file_name))
+}
+
+#[openapi(tag = "Certificates")]
+#[get("/certificates/<id>/profile?<variant>")]
+/// Download a user-owned TLS client certificate as an unsigned Apple configuration profile (.mobileconfig). Requires authentication.
+/// The `minimal` variant contains the PKCS#12 file only.
+/// The `complete` variant also contains the PKCS#12 password in clear text and the certificates of the root CA and, if there is one, the intermediate CA.
+/// Each variant can be disabled in the settings.
+pub(crate) async fn download_certificate_profile(
+    state: &State<AppState>,
+    id: i64,
+    variant: Option<ProfileVariant>,
+    authentication: Authenticated
+) -> Result<ProfileResponse, ApiError> {
+    let certificate = state.db.get_user_cert_by_id(id).await?;
+    if certificate.user_id != authentication.claims.id && authentication.claims.role != UserRole::Admin { return Err(ApiError::Forbidden(None)) }
+
+    let variant = variant.ok_or_else(|| ApiError::BadRequest("variant must be minimal or complete".to_string()))?;
+    if certificate.certificate_type != CertificateType::TLSClient {
+        return Err(ApiError::BadRequest("Profiles are only available for TLS client certificates".to_string()));
+    }
+    let enabled = match variant {
+        ProfileVariant::Minimal => state.settings.get_apple_profile_minimal(),
+        ProfileVariant::Complete => state.settings.get_apple_profile_complete(),
+    };
+    if !enabled { return Err(ApiError::Forbidden(Some("This profile variant is disabled".to_string()))) }
+
+    let cas = match variant {
+        ProfileVariant::Minimal => None,
+        ProfileVariant::Complete => {
+            let issuer = state.db.get_ca_by_id(certificate.ca_id).await?;
+            let cas = match issuer.parent_id {
+                Some(parent_id) => ProfileCAs { root: state.db.get_ca_by_id(parent_id).await?, intermediate: Some(issuer) },
+                None => ProfileCAs { root: issuer, intermediate: None },
+            };
+            cas.verify(&certificate)?;
+            Some(cas)
+        }
+    };
+
+    let profile = build_profile(&certificate, cas.as_ref(), &state.settings.get_jwt_key()?)?;
+    Ok(ProfileResponse(DownloadResponse::new(profile, &profile_file_name(&certificate.name.cn))))
 }
 
 #[openapi(tag = "Certificates")]

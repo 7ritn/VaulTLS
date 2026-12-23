@@ -121,6 +121,13 @@
       "confirm": "¿Está seguro de que desea eliminar el certificado {name}?",
       "disclaimer": "Aviso: Eliminar el certificado no lo revoca, por lo que sigue siendo válido hasta su vencimiento. Revóquelo primero si ya no debe ser de confianza. Un certificado revocado permanece en la CRL/KRL después de eliminarlo."
     },
+    "appleProfile": {
+      "minimal": "Perfil de Apple",
+      "minimalHelp": "Perfil de configuración para iPhone, iPad y Mac. El dispositivo pide la contraseña del certificado.",
+      "complete": "Perfil de Apple (completo)",
+      "title": "Perfil de Apple para {name}",
+      "warning": "Este archivo contiene la contraseña del certificado en texto claro y añade la CA raíz a los certificados de confianza del dispositivo. Manténgalo en privado y elimínelo después de la instalación."
+    },
     "issuerRevoked": "Emisor revocado",
     "renewalFailed": "La renovación automática ha fallado: {error}"
   },
@@ -208,7 +215,11 @@
       "crlWeeks": "Semana(s)",
       "defaultLanguage": "Idioma predeterminado",
       "clientEmailSan": "Incluir el correo del usuario en los certificados de cliente",
-      "clientEmailSanHelp": "Añade la dirección de correo del propietario como entrada SAN. Se aplica a los certificados nuevos; las renovaciones mantienen la opción del certificado original."
+      "clientEmailSanHelp": "Añade la dirección de correo del propietario como entrada SAN. Se aplica a los certificados nuevos; las renovaciones mantienen la opción del certificado original.",
+      "appleProfileMinimal": "Ofrecer perfiles de Apple",
+      "appleProfileMinimalHelp": "Permite a los usuarios descargar certificados de cliente TLS como perfil de configuración (.mobileconfig) para iPhone, iPad y Mac.",
+      "appleProfileComplete": "Ofrecer perfiles de Apple completos",
+      "appleProfileCompleteHelp": "Estos perfiles también contienen la contraseña del certificado en texto claro e instalan la CA raíz."
     },
     "mail": {
       "heading": "Correo",

@@ -94,13 +94,47 @@
             <td :id="'CaId-' + cert.id" class="d-none d-md-table-cell">{{ cert.ca_id }}</td>
             <td>
               <div class="d-flex flex-sm-row flex-column gap-1">
-                <button
-                    :id="'DownloadButton-' + cert.id"
-                    class="btn btn-primary btn-sm flex-grow-1"
-                    @click="downloadCertificate(cert.id)"
-                >
-                  {{ $t('common.download') }}
-                </button>
+                <div class="btn-group flex-grow-1">
+                  <button
+                      :id="'DownloadButton-' + cert.id"
+                      class="btn btn-primary btn-sm"
+                      @click="downloadCertificate(cert.id)"
+                  >
+                    {{ $t('common.download') }}
+                  </button>
+                  <template v-if="offersProfile(cert)">
+                    <button
+                        type="button"
+                        class="btn btn-primary btn-sm dropdown-toggle dropdown-toggle-split"
+                        data-bs-toggle="dropdown"
+                        data-bs-popper-config='{"strategy":"fixed"}'
+                        aria-expanded="false"
+                        :id="'ProfileDropdown-' + cert.id"
+                    >
+                      <span class="visually-hidden">{{ $t('ca.toggle_dropdown') }}</span>
+                    </button>
+                    <ul class="dropdown-menu" :aria-labelledby="'ProfileDropdown-' + cert.id">
+                      <li v-if="setupStore.appleProfileMinimal">
+                        <a
+                            :id="'ProfileMinimalButton-' + cert.id"
+                            class="dropdown-item"
+                            href="#"
+                            :title="$t('overview.appleProfile.minimalHelp')"
+                            @click.prevent="downloadProfile(cert.id, 'minimal')"
+                        >{{ $t('overview.appleProfile.minimal') }}</a>
+                      </li>
+                      <li v-if="setupStore.appleProfileComplete">
+                        <a
+                            :id="'ProfileCompleteButton-' + cert.id"
+                            class="dropdown-item"
+                            href="#"
+                            :title="$t('overview.appleProfile.warning')"
+                            @click.prevent="certForProfile = cert"
+                        >{{ $t('overview.appleProfile.complete') }}</a>
+                      </li>
+                    </ul>
+                  </template>
+                </div>
                 <button
                     class="btn btn-warning btn-sm flex-grow-1"
                     @click="confirmRevocation(cert)"
@@ -461,6 +495,34 @@
       </div>
     </div>
 
+    <!-- Complete Apple Profile Modal -->
+    <div
+        v-if="certForProfile"
+        class="modal show d-block"
+        tabindex="-1"
+        style="background: rgba(0, 0, 0, 0.5)"
+    >
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title">{{ $t('overview.appleProfile.title', { name: certForProfile.name.cn }) }}</h5>
+            <button type="button" class="btn-close" @click="certForProfile = null"></button>
+          </div>
+          <div class="modal-body">
+            <p class="text-warning">{{ $t('overview.appleProfile.warning') }}</p>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" @click="certForProfile = null">
+              {{ $t('common.cancel') }}
+            </button>
+            <button id="ProfileCompleteConfirm" type="button" class="btn btn-primary" @click="downloadCompleteProfile">
+              {{ $t('common.download') }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Delete Confirmation Modal -->
     <div
         v-if="isDeleteModalVisible"
@@ -591,11 +653,12 @@
 <script setup lang="ts">
 import {computed, onMounted, reactive, ref, watch} from 'vue';
 import {useCertificateStore} from '@/stores/certificates';
-import {type Certificate, CertificateRenewMethod, CertificateType} from "@/types/Certificate";
+import {type Certificate, CertificateRenewMethod, CertificateType, type ProfileVariant} from "@/types/Certificate";
 import type {CertificateRequirements, ImportUserCertificateRequest} from "@/types/CertificateRequirements";
 import {useAuthStore} from "@/stores/auth.ts";
 import {useUserStore} from "@/stores/users.ts";
 import {useSettingsStore} from "@/stores/settings.ts";
+import {useSetupStore} from "@/stores/setup.ts";
 import {PasswordRule} from "@/types/Settings.ts";
 import {useCAStore} from "@/stores/cas.ts";
 import {CAType, DataFormat} from "@/types/CA.ts";
@@ -606,6 +669,7 @@ const certificateStore = useCertificateStore();
 const authStore = useAuthStore();
 const userStore = useUserStore();
 const settingStore = useSettingsStore();
+const setupStore = useSetupStore();
 const caStore = useCAStore();
 
 // local state
@@ -648,6 +712,7 @@ const showRevoked = ref(false);
 
 const certToDelete = ref<Certificate | null>(null);
 const certToRevoke = ref<Certificate | null>(null);
+const certForProfile = ref<Certificate | null>(null);
 
 const passwordRule = computed(() => {
   return settings.value?.common.password_rule ?? PasswordRule.Optional;
@@ -790,6 +855,22 @@ const downloadCertificate = async (certId: number) => {
   await certificateStore.downloadCertificate(certId);
 }
 
+const offersProfile = (cert: Certificate) => {
+  return cert.certificate_type === CertificateType.TLSClient && (setupStore.appleProfileMinimal || setupStore.appleProfileComplete);
+};
+
+const downloadProfile = async (certId: number, variant: ProfileVariant) => {
+  await certificateStore.downloadCertificateProfile(certId, variant);
+}
+
+const downloadCompleteProfile = async () => {
+  if (certForProfile.value) {
+    const certId = certForProfile.value.id;
+    certForProfile.value = null;
+    await downloadProfile(certId, 'complete');
+  }
+};
+
 const deleteCertificate = async () => {
   if (certToDelete.value) {
     await certificateStore.deleteCertificate(certToDelete.value.id);
@@ -864,5 +945,10 @@ const removeUsageField = (index: number) => {
 /* When multiple modals are present, we want to stack them properly */
 .modal + .modal {
   z-index: 1051;
+}
+
+.dropdown-toggle-split {
+  max-width: 40px;
+  min-width: 20px;
 }
 </style>

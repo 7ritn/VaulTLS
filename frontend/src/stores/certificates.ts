@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia';
-import type { Certificate } from '@/types/Certificate';
+import type { Certificate, ProfileVariant } from '@/types/Certificate';
 import {
     fetchCertificates,
     fetchCertificatePassword,
     downloadCertificate,
+    downloadCertificateProfile,
     createCertificate,
     importCertificate,
     deleteCertificate,
@@ -78,6 +79,26 @@ export const useCertificateStore = defineStore('certificate', {
                     this.error = 'Failed to download the certificate: ' + err.response?.data?.error;
                 } else {
                     this.error = 'Failed to download the certificate';
+                }
+                console.error(err);
+            }
+        },
+
+        // Trigger the download of a certificate as Apple configuration profile
+        async downloadCertificateProfile(id: number, variant: ProfileVariant): Promise<void> {
+            try {
+                this.error = null;
+                await downloadCertificateProfile(id, variant);
+            } catch (err) {
+                this.error = 'Failed to download the profile';
+                if (axios.isAxiosError(err) && err.response?.data instanceof Blob) {
+                    // Downloads request a blob, so the JSON error arrives as one, too
+                    const body = await err.response.data.text();
+                    try {
+                        this.error += ': ' + JSON.parse(body).error;
+                    } catch {
+                        // Not a JSON error, e.g. from a reverse proxy
+                    }
                 }
                 console.error(err);
             }

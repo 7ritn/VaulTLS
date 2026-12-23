@@ -17,6 +17,8 @@ export interface IsSetupResponse {
     password: boolean,
     oidc: string,
     default_language: string;
+    apple_profile_minimal: boolean;
+    apple_profile_complete: boolean;
 }
 
 export interface ChangePasswordReq {
