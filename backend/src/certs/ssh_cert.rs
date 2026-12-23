@@ -4,7 +4,6 @@ use anyhow::anyhow;
 use anyhow::Result;
 use rand::prelude::*;
 use rand::rng;
-use ssh_key::rand_core::OsRng;
 use ssh_key::{certificate, Algorithm, LineEnding, PrivateKey};
 use std::io::{Cursor, Read, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -99,7 +98,7 @@ impl SSHCertificateBuilder {
     }
 
     pub fn build_ca(self) -> Result<CA> {
-        let ca_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)?;
+        let ca_key = PrivateKey::random(&mut rng(), Algorithm::Ed25519)?;
         let key = ca_key.to_bytes()?.to_vec();
 
         let name = self.name.unwrap_or_else(|| "CA".to_string()).into();
@@ -126,16 +125,16 @@ impl SSHCertificateBuilder {
         let ca = self.ca.ok_or(anyhow!("SSH: CA not set"))?;
         let ca_key = PrivateKey::from_bytes(ca.key.as_slice())?;
 
-        let mut user_private_key= PrivateKey::random(&mut OsRng, Algorithm::Ed25519)?;
+        let mut user_private_key= PrivateKey::random(&mut rng(), Algorithm::Ed25519)?;
         if let Some(password) = self.password.clone() {
-            user_private_key = user_private_key.encrypt(&mut OsRng, password.as_bytes())?;
+            user_private_key = user_private_key.encrypt(&mut rng(), password.as_bytes())?;
         }
         let user_public_key = user_private_key.public_key();
 
         let serial = rng().random();
 
         let mut cert_builder = certificate::Builder::new_with_random_nonce(
-            &mut OsRng,
+            &mut rng(),
             user_public_key,
             self.created_on as u64 / 1000,
             valid_until as u64 / 1000,
@@ -185,13 +184,13 @@ impl SSHCertificateBuilder {
         let ca_key = PrivateKey::from_bytes(ca.key.as_slice())?;
         let user_id = self.user_id.ok_or(anyhow!("SSH: user_id not set"))?;
 
-        let host_private_key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)?;
+        let host_private_key = PrivateKey::random(&mut rng(), Algorithm::Ed25519)?;
         let host_public_key = host_private_key.public_key();
 
         let serial = rng().random();
 
         let mut cert_builder = certificate::Builder::new_with_random_nonce(
-            &mut OsRng,
+            &mut rng(),
             host_public_key,
             self.created_on as u64 / 1000,
             valid_until as u64 / 1000,
