@@ -107,7 +107,7 @@ pub(crate) fn authenticate_auth_token(request: &Request<'_>) -> Option<Claims> {
     let config = request.rocket().state::<AppState>()?;
 
     let jwt_key = config.settings.get_jwt_key().ok()?;
-    let decoding_key = DecodingKey::from_secret(&jwt_key);
+    let decoding_key = DecodingKey::from_secret(&jwt_key).ok()?;
     let validation = Validation::default();
 
     let claims = decode::<Claims>(&token, &decoding_key, &validation).ok()?.claims;
@@ -120,6 +120,8 @@ pub(crate) fn authenticate_auth_token(request: &Request<'_>) -> Option<Claims> {
 
 /// Generate JWT Token for authentication
 pub(crate) fn generate_token(jwt_key: &[u8], user_id: i64, user_role: UserRole) -> Result<String, ApiError> {
+    let encoding_key = EncodingKey::from_secret(jwt_key)
+        .map_err(|_| ApiError::Other("Failed to generate JWT".to_string()))?;
     let expires = SystemTime::now() + Duration::from_secs(60 * 60 /* 1 hour */);
     let expires_unix = expires.duration_since(UNIX_EPOCH).unwrap().as_secs() as usize;
     let jti = Uuid::new_v4().to_string();
@@ -136,7 +138,7 @@ pub(crate) fn generate_token(jwt_key: &[u8], user_id: i64, user_role: UserRole) 
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(jwt_key),
+        &encoding_key,
     ).map_err(|_| ApiError::Other("Failed to generate JWT".to_string()))
 }
 
