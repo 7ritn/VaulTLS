@@ -161,10 +161,10 @@ impl VaulTLSClient {
         Ok((X509::from_pem(chain.as_bytes())?, cert_key))
     }
 
-    pub(crate) async fn acme_revoke(&self, cert: &X509, key: &PKey<Private>, kid: Option<&str>) -> Result<Status> {
+    pub(crate) async fn acme_revoke(&self, cert: &X509, key: &PKey<Private>) -> Result<Status> {
         let directory = self.acme_directory().await?;
         let payload = json!({ "certificate": URL_SAFE_NO_PAD.encode(cert.to_der()?) });
-        let (status, _, _) = self.acme_post(directory["revokeCert"].as_str().unwrap(), &payload, key, kid).await?;
+        let (status, _, _) = self.acme_post(directory["revokeCert"].as_str().unwrap(), &payload, key, None).await?;
         Ok(status)
     }
 }

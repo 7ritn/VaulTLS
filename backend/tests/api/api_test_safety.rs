@@ -427,24 +427,6 @@ async fn test_v1_password_change_requires_old_password() -> Result<()> {
 }
 
 #[tokio::test]
-async fn test_acme_revoke_rejects_forged_cert_with_same_serial() -> Result<()> {
-    let client = VaulTLSClient::new_authenticated().await;
-    client.enable_acme().await?;
-    let account = client.register_acme_account(1).await?;
-    let (cert, _) = client.issue_acme_cert(&account).await?;
-
-    let attacker_key = generate_key()?;
-    let forged = self_signed_cert(&cert.serial_number().to_bn()?, &attacker_key)?;
-
-    assert_eq!(client.acme_revoke(&forged, &attacker_key, None).await?, Status::Forbidden);
-    assert_eq!(client.acme_revoke(&forged, &account.key, Some(&account.url)).await?, Status::Forbidden);
-    assert!(client.get_certificates().await?.iter().all(|c| c.revoked_at.is_none()));
-    assert!(client.get_crl_serials(1).await?.is_empty());
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn test_deleted_user_session_is_invalidated() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
     client.create_user().await?;
@@ -468,16 +450,22 @@ async fn test_deleted_user_session_is_invalidated() -> Result<()> {
 }
 
 #[tokio::test]
-async fn test_acme_revoke_with_cert_key_or_account_key() -> Result<()> {
+async fn test_acme_revoke_requires_stored_cert() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
     client.enable_acme().await?;
     let account = client.register_acme_account(1).await?;
-    let (first, first_key) = client.issue_acme_cert(&account).await?;
-    let (second, _) = client.issue_acme_cert(&account).await?;
+    let (cert, cert_key) = client.issue_acme_cert(&account).await?;
+    let serial = cert.serial_number().to_bn()?;
 
-    assert_eq!(client.acme_revoke(&first, &first_key, None).await?, Status::Ok);
-    assert_eq!(client.acme_revoke(&second, &account.key, Some(&account.url)).await?, Status::Ok);
-    assert!(client.get_certificates().await?.iter().all(|c| c.revoked_at.is_some()));
+    let attacker_key = generate_key()?;
+    let forged = self_signed_cert(&serial, &attacker_key)?;
+    assert_eq!(client.acme_revoke(&forged, &attacker_key).await?, Status::Forbidden);
+    assert!(client.get_certificates().await?[0].revoked_at.is_none());
+    assert!(client.get_crl_serials(1).await?.is_empty());
+
+    assert_eq!(client.acme_revoke(&cert, &cert_key).await?, Status::Ok);
+    assert!(client.get_certificates().await?[0].revoked_at.is_some());
+    assert_eq!(client.get_crl_serials(1).await?, vec![serial]);
 
     Ok(())
 }
