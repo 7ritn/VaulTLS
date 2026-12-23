@@ -159,7 +159,7 @@ const setupPassword = async () => {
       ca_name: ca_name.value,
       validity_duration: ca_validity_duration.value,
       validity_unit: ca_validity_unit.value,
-      password: password.value || null,
+      password: hash,
       default_language: locale.value,
       key_algorithm: ca_key_algorithm.value,
     });

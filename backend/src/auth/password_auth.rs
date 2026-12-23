@@ -1,78 +1,40 @@
 use crate::constants::ARGON2;
 use crate::ApiError;
 use argon2::password_hash::phc::PasswordHash;
-use argon2::{password_hash, PasswordHasher, PasswordVerifier};
+use argon2::{PasswordHasher, PasswordVerifier};
 use std::fmt::Display;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+use rusqlite::types::{FromSql, FromSqlResult, ValueRef};
 
+const V2_PREFIX: &str = "v2";
+
+/// Holds the stored value as is. V1 hashes (v1 or no prefix) never verify, but have to be loaded so
+/// that the account still counts as having a password.
 #[derive(Clone, Debug)]
-pub enum Password {
-    V1(String),
-    V2(String)
-}
+pub struct Password(String);
 
 impl Display for Password {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Password::V1(p) => write!(f, "v1{p}"),
-            Password::V2(p) => write!(f, "v2{p}")
-        }
-    }
-}
-
-impl TryFrom<&str> for Password {
-    type Error = password_hash::Error;
-
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        if let Some(extract) = s.strip_prefix("v1") {
-            PasswordHash::new(extract)?;
-            Ok(Password::V1(extract.to_string()))
-        } else if let Some(extract) = s.strip_prefix("v2") {
-            PasswordHash::new(extract)?;
-            Ok(Password::V2(extract.to_string()))
-        } else {
-            PasswordHash::new(s)?;
-            Ok(Password::V1(s.to_string()))
-        }
+        f.write_str(&self.0)
     }
 }
 
 impl FromSql for Password {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        match value {
-            ValueRef::Text(s) => {
-                let s = String::from_utf8_lossy(s).to_string();
-                Password::try_from(s.as_str()).map_err(|_| FromSqlError::InvalidType)
-            },
-            _ => Err(FromSqlError::InvalidType),
-        }
+        String::column_result(value).map(Password)
     }
 }
 
 impl Password {
+    pub(crate) fn is_outdated(&self) -> bool {
+        !self.0.starts_with(V2_PREFIX)
+    }
+
     /// Verify password hash with corresponding password
     pub(crate) fn verify(&self, other: &str) -> bool {
-        let (password_hash, password_to_verify) = match self {
-            Password::V1(inner) => (inner, Some(other.to_string())),
-            Password::V2(inner) => {
-                let password_to_verify = if !other.starts_with("$argon2id") {
-                    // Plaintext password needs to be double hashed
-                    Self::client_hash(other).ok()
-                } else {
-                    Some(other.to_string())
-                };
-                (inner, password_to_verify)
-            },
-        };
-        let password_hash = match PasswordHash::new(password_hash) {
-            Ok(password_hash) => password_hash,
-            Err(_) => return false,
-        };
-        if let Some(password_to_verify) = password_to_verify {
-            ARGON2.verify_password(password_to_verify.as_bytes(), &password_hash).is_ok()
-        } else {
-            false
-        }
+        let Some(hash) = self.0.strip_prefix(V2_PREFIX) else { return false };
+        let Ok(password_hash) = PasswordHash::new(hash) else { return false };
+        let Ok(client_hash) = Self::to_client_hash(other) else { return false };
+        ARGON2.verify_password(client_hash.as_bytes(), &password_hash).is_ok()
     }
 
     /// Hashes a password using Argon2 client-side
@@ -85,23 +47,19 @@ impl Password {
         Ok(password_hash_string.to_string())
     }
     
-    /// Hashes a password using Argon2 server-side
-    pub(crate) fn new_server_hash(password: &str) -> Result<Password, ApiError> {
-        let password_hash_string = ARGON2.hash_password(password.as_bytes())
-            .map_err(|_| ApiError::Other("Failed to hash password".to_string()))?
-            .to_string();
-
+    /// Accepts both the plaintext and the hash sent by the web UI
+    fn to_client_hash(password: &str) -> Result<String, ApiError> {
         if password.starts_with("$argon2id") {
-            Ok(Password::V2(password_hash_string))
+            Ok(password.to_string())
         } else {
-            Ok(Password::V1(password_hash_string))
+            Self::client_hash(password)
         }
     }
-    
 
-    /// Hashes a password using Argon2 performing the steps of both the frontend and backend
-    pub(crate) fn new_double_hash(password: &str) -> Result<Password, ApiError> {
-        let first_hash = Self::client_hash(password)?;
-        Self::new_server_hash(&first_hash)
+    pub(crate) fn new(password: &str) -> Result<Password, ApiError> {
+        let client_hash = Self::to_client_hash(password)?;
+        let hash = ARGON2.hash_password(client_hash.as_bytes())
+            .map_err(|_| ApiError::Other("Failed to hash password".to_string()))?;
+        Ok(Password(format!("{V2_PREFIX}{hash}")))
     }
 }

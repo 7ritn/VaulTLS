@@ -221,6 +221,9 @@ To change any users password specify the corresponding user's email address with
 password with `VAULTLS_ACCOUNT_PASSWORD`. During start up VaulTLS will check for these and if set, adjust the password and exit. You can not use
 these env variables during normal operation and they need to be removed after the password was changed.
 
+This can also be required for users who have not logged in with their password since before v0.8.0 or since it was set, as their password hash may be
+outdated. VaulTLS logs a warning for each affected user during start up.
+
 ### OIDC is not working
 If VaulTLS claims that OIDC is not configured, the most likely cause is that it couldn't discover the OIDC provider based on the `VAULTLS_OIDC_AUTH_URL` given. Make sure the VaulTLS container can access the OIDC provider. In general the base url to the auth provider should be enough. For Authentik the required URL path is `/application/o/<application slug>/`. If that doesn't work, directly specify the .well_known url.
 
