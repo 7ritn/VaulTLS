@@ -66,6 +66,8 @@ impl Password {
 
     pub(crate) fn new(password: &str) -> Result<Password, ApiError> {
         let client_hash = Self::to_client_hash(password)?;
-        Ok(Password(ARGON2.hash_password(client_hash.as_bytes())?.to_string()))
+        let hash = ARGON2.hash_password(client_hash.as_bytes())
+            .map_err(|_| ApiError::Other("Failed to hash password".to_string()))?;
+        Ok(Password(hash.to_string()))
     }
 }
