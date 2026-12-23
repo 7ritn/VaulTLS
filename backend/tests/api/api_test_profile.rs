@@ -113,8 +113,8 @@ fn content<'a>(profile: &'a Dictionary, payload_type: &str) -> &'a [u8] {
     payload(profile, payload_type).get("PayloadContent").unwrap().as_data().unwrap()
 }
 
-/// Builds an RSA certificate, self-signed without an issuer.
-fn build_cert(cn: &str, ca: bool, issuer: Option<(&X509, &PKey<Private>)>) -> Result<(X509, PKey<Private>)> {
+/// Builds an RSA certificate, self-signed without an issuer. A CA must not outlive its parent, so pass fewer days down the chain.
+fn build_cert(cn: &str, ca: bool, days: u32, issuer: Option<(&X509, &PKey<Private>)>) -> Result<(X509, PKey<Private>)> {
     let key = PKey::from_rsa(Rsa::generate(2048)?)?;
     let mut name = X509NameBuilder::new()?;
     name.append_entry_by_text("CN", cn)?;
@@ -126,7 +126,7 @@ fn build_cert(cn: &str, ca: bool, issuer: Option<(&X509, &PKey<Private>)>) -> Re
     builder.set_issuer_name(issuer.map_or(&*name, |(cert, _)| cert.subject_name()))?;
     builder.set_pubkey(&key)?;
     builder.set_not_before(&*Asn1Time::days_from_now(0)?)?;
-    builder.set_not_after(&*Asn1Time::days_from_now(30)?)?;
+    builder.set_not_after(&*Asn1Time::days_from_now(days)?)?;
     if ca {
         builder.append_extension(openssl::x509::extension::BasicConstraints::new().critical().ca().build()?)?;
     }
@@ -324,18 +324,18 @@ async fn test_complete_profile_requires_issuing_ca() -> Result<()> {
     let client = VaulTLSClient::new_authenticated().await;
     client.set_profiles(true, true).await?;
 
-    let (root, root_key) = build_cert("Imported Root", true, None)?;
+    let (root, root_key) = build_cert("Imported Root", true, 30, None)?;
     let root_id = client.import_ca_pem(&root, &root_key, None).await?;
-    let (intermediate, intermediate_key) = build_cert("Imported Intermediate", true, Some((&root, &root_key)))?;
+    let (intermediate, intermediate_key) = build_cert("Imported Intermediate", true, 20, Some((&root, &root_key)))?;
     let intermediate_id = client.import_ca_pem(&intermediate, &intermediate_key, Some(root_id)).await?;
     let orphan_id = client.import_ca_pem(&intermediate, &intermediate_key, None).await?;
     // Same name as the real root, but another key
-    let (impostor, impostor_key) = build_cert("Imported Root", true, None)?;
+    let (impostor, impostor_key) = build_cert("Imported Root", true, 30, None)?;
     let impostor_id = client.import_ca_pem(&impostor, &impostor_key, None).await?;
 
-    let (leaf, leaf_key) = build_cert("Imported Leaf", false, Some((&root, &root_key)))?;
+    let (leaf, leaf_key) = build_cert("Imported Leaf", false, 10, Some((&root, &root_key)))?;
     let leaf_p12 = build_p12(&leaf, &leaf_key)?;
-    let (chained_leaf, chained_key) = build_cert("Chained Leaf", false, Some((&intermediate, &intermediate_key)))?;
+    let (chained_leaf, chained_key) = build_cert("Chained Leaf", false, 10, Some((&intermediate, &intermediate_key)))?;
     let chained_p12 = build_p12(&chained_leaf, &chained_key)?;
 
     let cert_id = client.import_client_cert(&leaf_p12, root_id).await?;

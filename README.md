@@ -144,7 +144,7 @@ TLS client certificates can also be downloaded as a configuration profile (`.mob
 
 A complete profile contains the password in clear text and adds the root CA to the device, so treat the file like the private key itself. It is only available if the stored CA really issued the certificate, which may not be the case for imported certificates.
 
-Profiles are not signed, so the devices show them as unsigned. Installing the profile of the same certificate again replaces the previous one.
+Profiles are not signed, so the devices show them as unsigned. On iPhone and iPad, a root CA from a manually installed profile is only trusted for TLS after it has been enabled under Settings > General > About > Certificate Trust Settings. Installing the profile of the same certificate again replaces the previous one.
 
 ### TLS Server Certificates
 VaulTLS also has support for server certificates.
