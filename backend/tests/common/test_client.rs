@@ -402,10 +402,6 @@ impl VaulTLSClient {
         vaultls::run_expiry_check_once(self.rocket()).await;
     }
 
-    pub(crate) async fn store_v1_password(&self, email: &str, password: &str) {
-        vaultls::store_v1_password(self.rocket(), email, password).await;
-    }
-
     pub(crate) async fn try_login(&self, user_email: &str, user_password: &str) -> Result<(Status, String)> {
         let login_data = LoginRequest{
             email: user_email.to_string(),

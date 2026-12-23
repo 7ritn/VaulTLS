@@ -140,32 +140,24 @@ pub(crate) async fn login(
         warn!(user=login_req_opt.email, "Invalid email");
         ApiError::Unauthorized(Some("Invalid credentials".to_string()))
     })?;
-    if let Some(password_hash) = user.password_hash {
-        if password_hash.verify(&login_req_opt.password) {
-            let jwt_key = state.settings.get_jwt_key()?;
-            let token = generate_token(&jwt_key, user.id, user.role)?;
+    if let Some(password_hash) = user.password_hash && password_hash.verify(&login_req_opt.password) {
+        let jwt_key = state.settings.get_jwt_key()?;
+        let token = generate_token(&jwt_key, user.id, user.role)?;
 
-            let mut cookie = Cookie::build(("auth_token", token))
-                .http_only(true)
-                .same_site(SameSite::Lax)
-                .secure(true);
+        let mut cookie = Cookie::build(("auth_token", token))
+            .http_only(true)
+            .same_site(SameSite::Lax)
+            .secure(true);
 
-            if let Ok(insecure) = env::var("VAULTLS_INSECURE") && insecure == "true" {
-                cookie = cookie.secure(false);
-            }
-
-            jar.add_private(cookie);
-
-            info!(user=user.name, "Successful password-based user login.");
-
-            if let Password::V1(_) = password_hash {
-                info!(user=user.name, "Migrating a user' password to V2.");
-                let migration_password = Password::new(&login_req_opt.password)?;
-                state.db.set_user_password(user.id, migration_password).await?;
-            }
-
-            return Ok(());
+        if let Ok(insecure) = env::var("VAULTLS_INSECURE") && insecure == "true" {
+            cookie = cookie.secure(false);
         }
+
+        jar.add_private(cookie);
+
+        info!(user=user.name, "Successful password-based user login.");
+
+        return Ok(());
     }
     warn!(user=user.name, "Invalid password");
     Err(ApiError::Unauthorized(Some("Invalid credentials".to_string())))

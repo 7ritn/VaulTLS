@@ -6,17 +6,11 @@ use std::fmt::Display;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 
 #[derive(Clone, Debug)]
-pub enum Password {
-    V1(String),
-    V2(String)
-}
+pub struct Password(String);
 
 impl Display for Password {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Password::V1(p) => write!(f, "v1{p}"),
-            Password::V2(p) => write!(f, "v2{p}")
-        }
+        write!(f, "v2{}", self.0)
     }
 }
 
@@ -24,16 +18,10 @@ impl TryFrom<&str> for Password {
     type Error = password_hash::Error;
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
-        if let Some(extract) = s.strip_prefix("v1") {
-            PasswordHash::new(extract)?;
-            Ok(Password::V1(extract.to_string()))
-        } else if let Some(extract) = s.strip_prefix("v2") {
-            PasswordHash::new(extract)?;
-            Ok(Password::V2(extract.to_string()))
-        } else {
-            PasswordHash::new(s)?;
-            Ok(Password::V1(s.to_string()))
-        }
+        // Anything else is a V1 hash of the plaintext password (v1 or no prefix), which is not supported anymore
+        let hash = s.strip_prefix("v2").ok_or(password_hash::Error::Version)?;
+        PasswordHash::new(hash)?;
+        Ok(Password(hash.to_string()))
     }
 }
 
@@ -52,27 +40,9 @@ impl FromSql for Password {
 impl Password {
     /// Verify password hash with corresponding password
     pub(crate) fn verify(&self, other: &str) -> bool {
-        let (password_hash, password_to_verify) = match self {
-            Password::V1(inner) => (inner, Some(other.to_string())),
-            Password::V2(inner) => {
-                let password_to_verify = if !other.starts_with("$argon2id") {
-                    // Plaintext password needs to be double hashed
-                    Self::client_hash(other).ok()
-                } else {
-                    Some(other.to_string())
-                };
-                (inner, password_to_verify)
-            },
-        };
-        let password_hash = match PasswordHash::new(password_hash) {
-            Ok(password_hash) => password_hash,
-            Err(_) => return false,
-        };
-        if let Some(password_to_verify) = password_to_verify {
-            ARGON2.verify_password(password_to_verify.as_bytes(), &password_hash).is_ok()
-        } else {
-            false
-        }
+        let Ok(password_hash) = PasswordHash::new(&self.0) else { return false };
+        let Ok(client_hash) = Self::to_client_hash(other) else { return false };
+        ARGON2.verify_password(client_hash.as_bytes(), &password_hash).is_ok()
     }
 
     /// Hashes a password using Argon2 client-side
@@ -86,17 +56,16 @@ impl Password {
     }
     
     /// Accepts both the plaintext and the hash sent by the web UI
-    pub(crate) fn new(password: &str) -> Result<Password, ApiError> {
-        let client_hash = if password.starts_with("$argon2id") {
-            password.to_string()
+    fn to_client_hash(password: &str) -> Result<String, ApiError> {
+        if password.starts_with("$argon2id") {
+            Ok(password.to_string())
         } else {
-            Self::client_hash(password)?
-        };
-        Ok(Password::V2(ARGON2.hash_password(client_hash.as_bytes())?.to_string()))
+            Self::client_hash(password)
+        }
     }
 
-    #[cfg(feature = "test-mode")]
-    pub(crate) fn new_v1(password: &str) -> Result<Password, ApiError> {
-        Ok(Password::V1(ARGON2.hash_password(password.as_bytes())?.to_string()))
+    pub(crate) fn new(password: &str) -> Result<Password, ApiError> {
+        let client_hash = Self::to_client_hash(password)?;
+        Ok(Password(ARGON2.hash_password(client_hash.as_bytes())?.to_string()))
     }
 }

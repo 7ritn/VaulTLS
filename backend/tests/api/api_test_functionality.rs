@@ -149,17 +149,6 @@ async fn test_login_hash() -> Result<()> {
 }
 
 #[tokio::test]
-async fn test_plaintext_login_migrates_v1_password() -> Result<()> {
-    let client = VaulTLSClient::new_setup().await;
-    client.store_v1_password(TEST_USER_EMAIL, TEST_PASSWORD).await;
-
-    client.login(TEST_USER_EMAIL, TEST_PASSWORD).await?;
-    client.logout().await?;
-
-    client.login(TEST_USER_EMAIL, &client_hash(TEST_PASSWORD)).await
-}
-
-#[tokio::test]
 async fn test_plaintext_setup_allows_hashed_login() -> Result<()> {
     let client = VaulTLSClient::new_setup().await;
 

@@ -393,16 +393,14 @@ async fn test_server_cert_san_validation() -> Result<()> {
 }
 
 #[tokio::test]
-async fn test_failed_v1_login_matches_unknown_user() -> Result<()> {
+async fn test_failed_login_matches_unknown_user() -> Result<()> {
     let client = VaulTLSClient::new_setup().await;
-    client.store_v1_password(TEST_USER_EMAIL, TEST_PASSWORD).await;
 
     let unknown_user = client.try_login("unknown@example.com", "wrong").await?;
     assert_eq!(unknown_user.0, Status::Unauthorized);
 
     assert_eq!(client.try_login(TEST_USER_EMAIL, "wrong").await?, unknown_user);
-    // The hash the web UI sends cannot be checked against a V1 hash, even for the right password
-    assert_eq!(client.try_login(TEST_USER_EMAIL, &client_hash(TEST_PASSWORD)).await?, unknown_user);
+    assert_eq!(client.try_login(TEST_USER_EMAIL, &client_hash("wrong")).await?, unknown_user);
 
     Ok(())
 }

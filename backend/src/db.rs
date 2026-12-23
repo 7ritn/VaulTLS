@@ -175,16 +175,25 @@ impl VaulTLSDB {
 
         for id in users.iter().map(|user| user.id) {
             let user = self.get_user(id).await?;
-            let Some(stored_password) = user.password_hash else { continue };
-            if stored_password.verify("") {
+            if let Some(stored_password) = user.password_hash && stored_password.verify("") {
                 // Password stored is empty
                 info!("Password for user {} is empty, disabling password", user.name);
                 self.unset_user_password(user.id).await?;
-            } else if let Password::V1(_) = stored_password {
-                warn!("User {} has an outdated password hash and can not log in through the web UI. Reset the password using VAULTLS_ACCOUNT_EMAIL and VAULTLS_ACCOUNT_PASSWORD.", user.name);
             }
         }
+
+        for name in self.get_users_with_outdated_password().await? {
+            warn!("User {name} has an outdated password hash and can not log in with it. Reset the password using VAULTLS_ACCOUNT_EMAIL and VAULTLS_ACCOUNT_PASSWORD.");
+        }
         Ok(())
+    }
+
+    async fn get_users_with_outdated_password(&self) -> Result<Vec<String>> {
+        db_do!(self.pool, |conn: &Connection| {
+            let mut stmt = conn.prepare("SELECT name FROM users WHERE password_hash NOT LIKE 'v2%'")?;
+            let names = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(names)
+        })
     }
 
     /// Insert a new CA certificate into the database
