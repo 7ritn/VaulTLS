@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use rocket::serde::{Deserialize, Serialize};
 use rocket_okapi::JsonSchema;
 use passwords::PasswordGenerator;
@@ -113,24 +113,17 @@ pub(crate) fn save_ca(_ca: &CA) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The newest TLS CA that is not revoked, followed by its parents up to the root.
+/// The newest TLS CA that is not revoked, followed by its root CA if it is an intermediate.
 /// Reverse proxies use this as their trust anchor, which only works if it ends in a self-signed root.
 pub(crate) async fn current_tls_ca_chain_pem(db: &VaulTLSDB) -> Result<Option<Vec<u8>>> {
     let cas = db.get_all_ca().await?;
-    let Some(mut ca) = cas.iter()
-        .filter(|ca| ca.ca_type == CAType::TLS && ca.revoked_at.is_none())
-        .max_by_key(|ca| ca.id) else { return Ok(None) };
+    let Some(ca) = cas.iter()
+        .rfind(|ca| ca.ca_type == CAType::TLS && ca.revoked_at.is_none()) else { return Ok(None) };
 
     let mut pem = get_tls_pem(ca)?;
-    let mut depth = 0;
-    while let Some(parent_id) = ca.parent_id {
-        depth += 1;
-        if depth > cas.len() {
-            return Err(anyhow!("The parent chain of CA {} does not end in a root CA", ca.id));
-        }
-        ca = cas.iter().find(|parent| parent.id == parent_id)
-            .ok_or_else(|| anyhow!("The parent CA {parent_id} of CA {} does not exist", ca.id))?;
-        pem.extend(get_tls_pem(ca)?);
+    // The parent of an intermediate is always a root CA
+    if let Some(parent_id) = ca.parent_id {
+        pem.extend(get_tls_pem(&db.get_ca_by_id(parent_id).await?)?);
     }
     Ok(Some(pem))
 }
