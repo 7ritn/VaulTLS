@@ -438,8 +438,9 @@ async fn test_intermediate_ca_issues_and_downloads_certificate() -> Result<()> {
     let ca_request = CreateCARequest {
         ca_name: "Intermediate CA".into(),
         ca_type: CAType::TLS,
-        validity_duration: Some(1),
-        validity_unit: Some(TimespanUnit::Year),
+        // Longer than the one-year certificates, shorter than the two-year root
+        validity_duration: Some(18),
+        validity_unit: Some(TimespanUnit::Month),
         parent_id: Some(1),
         predecessor_id: None,
         key_algorithm: None,
@@ -1521,8 +1522,9 @@ fn key_algorithm_ca_request(name: &str, key_algorithm: Option<KeyAlgorithm>) -> 
     CreateCARequest {
         ca_name: name.into(),
         ca_type: CAType::TLS,
-        validity_duration: Some(1),
-        validity_unit: Some(TimespanUnit::Year),
+        // Longer than the one-year certificates, shorter than the two-year root
+        validity_duration: Some(18),
+        validity_unit: Some(TimespanUnit::Month),
         parent_id: Some(1),
         predecessor_id: None,
         key_algorithm,
