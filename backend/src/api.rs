@@ -12,7 +12,7 @@ use tracing::{debug, error, info, trace, warn};
 use crate::acme::domain::is_valid_dns_name;
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
-use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
+use crate::auth::session_auth::{generate_token, Authenticated, AuthenticatedPrivileged};
 use crate::certs::common::{current_tls_ca_chain_pem, get_password, publish_current_tls_ca, save_ca, Certificate, CA};
 use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, crl_needs_renewal, renew_crl_if_needed, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
@@ -147,7 +147,7 @@ pub(crate) async fn login(
     }
     if let Some(password_hash) = user.password_hash && password_hash.verify(&login_req_opt.password) {
         let jwt_key = state.settings.get_jwt_key()?;
-        let token = generate_token(&jwt_key, user.id, user.role)?;
+        let token = generate_token(&state.sessions, &jwt_key, user.id, user.role)?;
 
         let mut cookie = Cookie::build(("auth_token", token))
             .http_only(true)
@@ -205,11 +205,12 @@ pub(crate) async fn change_password(
 #[post("/auth/logout")]
 /// Endpoint to logout.
 pub(crate) async fn logout(
+    state: &State<AppState>,
     jar: &CookieJar<'_>,
     authentication: Option<Authenticated>
 ) -> Result<(), ApiError> {
     if let Some(authentication) = authentication {
-        invalidate_token(&authentication.claims.jti);
+        state.sessions.invalidate_token(&authentication.claims.jti);
     }
     jar.remove_private("auth_token");
     Ok(())
@@ -301,7 +302,7 @@ pub(crate) async fn oidc_callback(
             let user = state.db.register_oidc_user(user, link_by_email).await?;
 
             let jwt_key = state.settings.get_jwt_key()?;
-            let token = generate_token(&jwt_key, user.id, user.role)?;
+            let token = generate_token(&state.sessions, &jwt_key, user.id, user.role)?;
 
             let mut cookie = Cookie::build(("auth_token", token))
                 .http_only(true)
@@ -1231,6 +1232,7 @@ pub(crate) async fn delete_user(
     _authentication: AuthenticatedPrivileged
 ) -> Result<(), ApiError> {
     state.db.delete_user(id).await?;
+    state.sessions.invalidate_user_tokens(id);
 
     info!(user=?id, "User deleted.");
 

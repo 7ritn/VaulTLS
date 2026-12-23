@@ -157,7 +157,8 @@ pub async fn create_rocket() -> Rocket<Build> {
         db: db.clone(),
         settings,
         oidc: Arc::new(Mutex::new(oidc)),
-        mailer: mailer.clone()
+        mailer: mailer.clone(),
+        sessions: Default::default()
     };
 
     let crl_db = db.clone();
@@ -272,7 +273,8 @@ pub async fn create_test_rocket() -> Rocket<Build> {
         db,
         settings,
         oidc: Arc::new(Mutex::new(oidc)),
-        mailer: Arc::new(Mutex::new(mailer))
+        mailer: Arc::new(Mutex::new(mailer)),
+        sessions: Default::default()
     };
 
 
