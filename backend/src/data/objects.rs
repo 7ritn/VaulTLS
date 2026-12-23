@@ -8,6 +8,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRe
 use tokio::sync::Mutex;
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
+use crate::auth::session_auth::SessionStore;
 use crate::data::enums::UserRole;
 use crate::db::VaulTLSDB;
 use crate::notification::mail::Mailer;
@@ -18,7 +19,8 @@ pub(crate) struct AppState {
     pub(crate) db: VaulTLSDB,
     pub(crate) settings: Settings,
     pub(crate) oidc: Arc<Mutex<Option<OidcAuth>>>,
-    pub(crate) mailer: Arc<Mutex<Option<Mailer>>>
+    pub(crate) mailer: Arc<Mutex<Option<Mailer>>>,
+    pub(crate) sessions: SessionStore
 }
 
 #[derive(Deserialize, Serialize, JsonSchema, Clone)]

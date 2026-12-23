@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::sync::Arc;
 use crate::ApiError;
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use rocket::http::Status;
@@ -10,7 +11,6 @@ use rocket_okapi::r#gen::OpenApiGenerator;
 use rocket_okapi::okapi::openapi3::{Object, SecurityRequirement, SecurityScheme, SecuritySchemeData};
 use rocket_okapi::request::{OpenApiFromRequest, RequestHeaderInput};
 use uuid::Uuid;
-use once_cell::sync::Lazy;
 use parking_lot::RwLock;
 use crate::data::enums::UserRole;
 use crate::data::objects::AppState;
@@ -46,9 +46,27 @@ macro_rules! impl_openapi_auth {
     };
 }
 
-static JTI_STORE: Lazy<RwLock<HashSet<String>>> = Lazy::new(|| {
-    RwLock::new(HashSet::new())
-});
+/// Maps each valid jti to its user id
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SessionStore(Arc<RwLock<HashMap<String, i64>>>);
+
+impl SessionStore {
+    fn insert(&self, jti: String, user_id: i64) {
+        self.0.write().insert(jti, user_id);
+    }
+
+    fn contains(&self, jti: &str) -> bool {
+        self.0.read().contains_key(jti)
+    }
+
+    pub(crate) fn invalidate_token(&self, jti: &str) {
+        self.0.write().remove(jti);
+    }
+
+    pub(crate) fn invalidate_user_tokens(&self, user_id: i64) {
+        self.0.write().retain(|_, id| *id != user_id);
+    }
+}
 
 /// Struct for Rocket guard
 pub struct Authenticated {
@@ -112,14 +130,14 @@ pub(crate) fn authenticate_auth_token(request: &Request<'_>) -> Option<Claims> {
 
     let claims = decode::<Claims>(&token, &decoding_key, &validation).ok()?.claims;
 
-    match JTI_STORE.read().contains(&claims.jti) {
+    match config.sessions.contains(&claims.jti) {
         true => Some(claims),
         false => None
     }
 }
 
 /// Generate JWT Token for authentication
-pub(crate) fn generate_token(jwt_key: &[u8], user_id: i64, user_role: UserRole) -> Result<String, ApiError> {
+pub(crate) fn generate_token(sessions: &SessionStore, jwt_key: &[u8], user_id: i64, user_role: UserRole) -> Result<String, ApiError> {
     let encoding_key = EncodingKey::from_secret(jwt_key)
         .map_err(|_| ApiError::Other("Failed to generate JWT".to_string()))?;
     let expires = SystemTime::now() + Duration::from_secs(60 * 60 /* 1 hour */);
@@ -133,15 +151,11 @@ pub(crate) fn generate_token(jwt_key: &[u8], user_id: i64, user_role: UserRole) 
         role: user_role
     };
 
-    JTI_STORE.write().insert(jti);
+    sessions.insert(jti, user_id);
 
     encode(
         &Header::default(),
         &claims,
         &encoding_key,
     ).map_err(|_| ApiError::Other("Failed to generate JWT".to_string()))
-}
-
-pub(crate) fn invalidate_token(jti: &str) {
-    JTI_STORE.write().remove(jti);
 }

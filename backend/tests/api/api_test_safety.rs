@@ -1,4 +1,4 @@
-use crate::common::constants::{TEST_CA_NAME, TEST_PASSWORD, TEST_SERVER_CERT_NAME, TEST_USER_EMAIL};
+use crate::common::constants::{TEST_CA_NAME, TEST_PASSWORD, TEST_SECOND_USER_EMAIL, TEST_SERVER_CERT_NAME, TEST_USER_EMAIL};
 use crate::common::helper::client_hash;
 use crate::common::test_client::VaulTLSClient;
 use anyhow::Result;
@@ -421,6 +421,29 @@ async fn test_v1_password_change_requires_old_password() -> Result<()> {
         .dispatch()
         .await;
     assert_eq!(response.status(), Status::BadRequest);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_deleted_user_session_is_invalidated() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    client.create_user().await?;
+
+    client.login(TEST_SECOND_USER_EMAIL, TEST_PASSWORD).await?;
+    let deleted_user_cookie = client.cookies().get_private("auth_token").expect("No auth cookie");
+    client.login(TEST_USER_EMAIL, TEST_PASSWORD).await?;
+
+    let response = client.delete("/users/2").dispatch().await;
+    assert_eq!(response.status(), Status::Ok);
+
+    let response = client.get("/certificates").private_cookie(deleted_user_cookie.clone()).dispatch().await;
+    assert_eq!(response.status(), Status::Unauthorized);
+
+    // SQLite hands the freed id to the next user, who must not inherit the old session
+    client.create_user().await?;
+    let response = client.get("/auth/me").private_cookie(deleted_user_cookie).dispatch().await;
+    assert_eq!(response.status(), Status::Unauthorized);
 
     Ok(())
 }
