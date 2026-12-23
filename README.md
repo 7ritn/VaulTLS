@@ -169,7 +169,9 @@ The responder needs no authentication, like the CRLs. A revocation counts from t
 Certificates that are not revoked are reported as `good`, even if VaulTLS does not know them, as with a CRL. For a revoked intermediate CA, its parent
 reports the revocation, and the responder no longer answers for the certificates the intermediate CA issued.
 
-Responses are signed with the key of the CA for every request. If port 2277 is public, consider a rate limit in your reverse proxy.
+Responses are signed with the key of the CA for every request. The nginx in the container therefore limits each client address to 50 OCSP requests
+per second, with a burst of 100, and answers `429` above that. A validator that gets no answer may reject the certificate, so a busy server should cache
+answers (`ssl_ocsp_cache` in nginx). If a reverse proxy is in front of port 2277, all requests come from its address and share one limit.
 A request can ask for up to 8 certificates. Answers to GET requests without a nonce allow caching (`Cache-Control: max-age=3540`), so a cache
 in front of port 2277 can take load off VaulTLS. All other answers are sent with `no-store`.
 
