@@ -1,3 +1,4 @@
+use crate::common::acme::{generate_key, self_signed_cert};
 use crate::common::constants::{TEST_CA_NAME, TEST_PASSWORD, TEST_SECOND_USER_EMAIL, TEST_SERVER_CERT_NAME, TEST_USER_EMAIL};
 use crate::common::helper::client_hash;
 use crate::common::test_client::VaulTLSClient;
@@ -444,6 +445,27 @@ async fn test_deleted_user_session_is_invalidated() -> Result<()> {
     client.create_user().await?;
     let response = client.get("/auth/me").private_cookie(deleted_user_cookie).dispatch().await;
     assert_eq!(response.status(), Status::Unauthorized);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_acme_revoke_requires_stored_cert() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    client.enable_acme().await?;
+    let account = client.register_acme_account(1).await?;
+    let (cert, cert_key) = client.issue_acme_cert(&account).await?;
+    let serial = cert.serial_number().to_bn()?;
+
+    let attacker_key = generate_key()?;
+    let forged = self_signed_cert(&serial, &attacker_key)?;
+    assert_eq!(client.acme_revoke(&forged, &attacker_key).await?, Status::Forbidden);
+    assert!(client.get_certificates().await?[0].revoked_at.is_none());
+    assert!(client.get_crl_serials(1).await?.is_empty());
+
+    assert_eq!(client.acme_revoke(&cert, &cert_key).await?, Status::Ok);
+    assert!(client.get_certificates().await?[0].revoked_at.is_some());
+    assert_eq!(client.get_crl_serials(1).await?, vec![serial]);
 
     Ok(())
 }

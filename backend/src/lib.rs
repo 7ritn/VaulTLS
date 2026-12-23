@@ -315,9 +315,12 @@ pub async fn create_test_rocket() -> Rocket<Build> {
                 get_users,
                 create_user,
                 delete_user,
-                update_user
+                update_user,
+                create_acme_account
             ],
         )
+        .mount("/api/acme", acme::protocol_routes())
+        .attach(acme::NonceFairing)
 }
 
 #[cfg(feature = "test-mode")]
