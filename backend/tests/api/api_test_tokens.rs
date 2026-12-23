@@ -65,7 +65,7 @@ async fn test_other_authorization_headers_have_no_effect() -> Result<()> {
     ];
     for (logged_in, expected) in [(true, Status::Ok), (false, Status::Unauthorized)] {
         for header in &others {
-            let status = status_with_headers(&client, Method::Get, "/settings", None, &[header.clone()]).await;
+            let status = status_with_headers(&client, Method::Get, "/settings", None, std::slice::from_ref(header)).await;
             assert_eq!(status, expected, "{header:?}, logged in: {logged_in}");
         }
         if logged_in {
