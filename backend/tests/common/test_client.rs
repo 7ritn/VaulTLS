@@ -409,7 +409,8 @@ impl VaulTLSClient {
     }
 
     pub(crate) async fn create_intermediate_ca(&self, name: &str) -> Result<i64> {
-        let (status, id) = self.create_tls_ca(name, 1, TimespanUnit::Year, Some(1), None).await?;
+        // Longer than the one-year certificates, shorter than the two-year root
+        let (status, id) = self.create_tls_ca(name, 18, TimespanUnit::Month, Some(1), None).await?;
         assert_eq!(status, Status::Ok);
         Ok(id.unwrap())
     }
