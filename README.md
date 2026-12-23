@@ -162,7 +162,7 @@ load CRL files locally (e.g. nginx `ssl_crl`) must reload them more often than h
 ### Online Certificate Status Protocol (OCSP)
 VaulTLS can also answer OCSP requests for its TLS CAs, so a validator can ask for the status of a single certificate instead of loading a CRL.
 This is off by default. To enable it, set the `VAULTLS_OCSP_URL` env variable to the URL under which port 2277 is reachable for your validators,
-e.g. `http://pki.example.com`. New TLS certificates (client, server, ACME and intermediate CAs) then contain the URL of the responder,
+e.g. `http://pki.example.com`. It must start with `http://` or `https://`, otherwise VaulTLS does not start. New TLS certificates (client, server, ACME and intermediate CAs) then contain the URL of the responder,
 `<VAULTLS_OCSP_URL>/ocsp/<id of the issuing CA>`. Existing certificates do not change, they have to be renewed to get it.
 
 The responder needs no authentication, like the CRLs. A revocation counts from the next request on, but validators may cache an answer for up to one hour.
@@ -170,6 +170,8 @@ Certificates that are not revoked are reported as `good`, even if VaulTLS does n
 reports the revocation, and the responder no longer answers for the certificates the intermediate CA issued.
 
 Responses are signed with the key of the CA for every request. If port 2277 is public, consider a rate limit in your reverse proxy.
+A request can ask for up to 8 certificates. Answers to GET requests without a nonce allow caching (`Cache-Control: max-age=3540`), so a cache
+in front of port 2277 can take load off VaulTLS. All other answers are sent with `no-store`.
 
 For example, nginx checks client certificates with OCSP as follows. It takes the URL from the certificate, and needs a `resolver` if the URL contains a hostname:
 ```nginx

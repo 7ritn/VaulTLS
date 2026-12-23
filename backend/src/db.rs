@@ -3,7 +3,7 @@ use crate::data::enums::{CAType, CertificateRenewMethod, UserRole};
 use crate::data::objects::{Name, User};
 use crate::helper::get_secret;
 use anyhow::anyhow;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use include_dir::{include_dir, Dir};
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -264,7 +264,7 @@ impl VaulTLSDB {
                 Some(ca_id) => stmt.query(params![ca_id])?
             };
 
-            let row = rows.next()?.ok_or_else(|| anyhow!("No CA found"))?;
+            let row = rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows).context("No CA found")?;
             Ok(CA {
                 id: row.get(0)?,
                 name: row.get(1).unwrap_or_default(),

@@ -8,17 +8,22 @@ use std::sync::Once;
 use anyhow::{anyhow, Result};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use openssl::asn1::Asn1Time;
+use openssl::asn1::{Asn1Integer, Asn1Time};
+use openssl::bn::BigNum;
+use openssl::ec::{EcGroup, EcKey};
 use openssl::hash::MessageDigest;
+use openssl::nid::Nid;
 use openssl::ocsp::{OcspCertId, OcspCertStatus, OcspFlag, OcspRequest, OcspResponse, OcspResponseStatus};
 use openssl::pkey::{PKey, Private};
 use openssl::stack::Stack;
 use openssl::x509::{X509, X509NameBuilder, X509Req};
 use openssl::x509::extension::{BasicConstraints, SubjectKeyIdentifier};
 use openssl::x509::store::X509StoreBuilder;
+use rcgen::{CertificateRevocationListParams, Issuer, KeyIdMethod, KeyPair, RevokedCertParams, SerialNumber};
 use rocket::http::{ContentType, Status};
+use time::{Duration, OffsetDateTime};
 use vaultls::certs::tls_cert::{issue_cert_from_csr, parse_ca};
-use vaultls::data::enums::{DataFormat, KeyAlgorithm};
+use vaultls::data::enums::{DataFormat, KeyAlgorithm, TimespanUnit};
 use x509_parser::asn1_rs::Any;
 use x509_parser::prelude::{FromDer, GeneralName, ParsedExtension, X509Certificate};
 use yasna::Tag;
@@ -39,6 +44,14 @@ async fn new_client() -> VaulTLSClient {
 
 async fn ca_cert(client: &VaulTLSClient, id: i64) -> Result<X509> {
     Ok(X509::from_der(&client.download_tls_ca_by_id(id).await?.contents)?)
+}
+
+/// Valid for longer than the year of its certificates, but shorter than the root. With one year for both, a
+/// certificate would outlive the CA whenever a new second starts between the two requests.
+async fn new_intermediate(client: &VaulTLSClient) -> Result<i64> {
+    let (status, id) = client.create_tls_ca("Intermediate CA", 18, TimespanUnit::Month, Some(1), None).await?;
+    assert_eq!(status, Status::Ok);
+    id.ok_or_else(|| anyhow!("No id"))
 }
 
 async fn new_leaf(client: &VaulTLSClient, ca_id: i64) -> Result<(i64, X509)> {
@@ -78,6 +91,7 @@ async fn post(client: &VaulTLSClient, ca_id: i64, request: &[u8]) -> Result<Vec<
         .dispatch().await;
     assert_eq!(response.status(), Status::Ok);
     assert_eq!(response.content_type(), Some(ContentType::new("application", "ocsp-response")));
+    assert_eq!(response.headers().get_one("Cache-Control"), Some("no-store"));
     response.into_bytes().await.ok_or_else(|| anyhow!("No body"))
 }
 
@@ -104,7 +118,9 @@ fn verified_status(response: &[u8], cert: &X509, issuer: &X509, digest: MessageD
 
     let cert_id = OcspCertId::from_cert(digest, cert, issuer)?;
     let status = basic.find_status(&cert_id).ok_or_else(|| anyhow!("No status for the certificate"))?;
-    status.check_validity(5, Some(5))?;
+    // thisUpdate is five minutes in the past, for validators whose clock is behind
+    status.check_validity(0, Some(305))?;
+    assert!(status.check_validity(0, Some(295)).is_err());
     let next_update = status.next_update().ok_or_else(|| anyhow!("No nextUpdate"))?.to_string();
     let now = chrono::Utc::now().timestamp();
     let in_an_hour = (now - 5..=now).map(|time| Ok(Asn1Time::from_unix(time + 3600)?.to_string())).collect::<Result<Vec<_>>>()?;
@@ -158,11 +174,16 @@ fn build_ca(cn: &str, key: &PKey<Private>, digest: MessageDigest) -> Result<X509
 }
 
 async fn import_ca(client: &VaulTLSClient, cert: &X509, key: &PKey<Private>) -> Result<i64> {
+    import_ca_with_crl(client, cert, key, None).await
+}
+
+async fn import_ca_with_crl(client: &VaulTLSClient, cert: &X509, key: &PKey<Private>, crl: Option<String>) -> Result<i64> {
     let response = client.post("/certificates/ca/import")
         .header(ContentType::JSON)
         .body(serde_json::json!({
             "cert": String::from_utf8(cert.to_pem()?)?,
             "key": String::from_utf8(key.private_key_to_pem_pkcs8()?)?,
+            "crl": crl,
             "format": "pem"
         }).to_string())
         .dispatch().await;
@@ -228,6 +249,116 @@ async fn test_ocsp_imported_rsa_and_ed25519_ca() -> Result<()> {
 }
 
 #[tokio::test]
+async fn test_ocsp_imported_p521_ca() -> Result<()> {
+    let client = new_client().await;
+    let key = PKey::from_ec_key(EcKey::generate(&*EcGroup::from_curve_name(Nid::SECP521R1)?)?)?;
+    let ca_id = import_ca(&client, &build_ca("P-521 CA", &key, MessageDigest::sha512())?, &key).await?;
+    check_good_and_revoked(&client, ca_id).await
+}
+
+/// A certificate of the issuer with the given serial, as only these two are part of a request.
+fn cert_with_serial(issuer: &X509, key: &PKey<Private>, serial: u32) -> Result<X509> {
+    let mut builder = X509::builder()?;
+    builder.set_serial_number(&*Asn1Integer::from_bn(&*BigNum::from_u32(serial)?)?)?;
+    builder.set_issuer_name(issuer.subject_name())?;
+    builder.set_pubkey(key)?;
+    builder.sign(key, MessageDigest::sha256())?;
+    Ok(builder.build())
+}
+
+/// An imported CRL can have revocation times that VaulTLS does not write itself.
+#[tokio::test]
+async fn test_imported_revocation_times() -> Result<()> {
+    let client = new_client().await;
+    let key = PKey::from_ec_key(EcKey::generate(&*EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?)?)?;
+    let ca = build_ca("Imported CA", &key, MessageDigest::sha256())?;
+
+    let now = OffsetDateTime::now_utc();
+    let revocations = [
+        (1, -631_152_000, "Jan  1 00:00:00 1950 GMT"),
+        (2, -1, "Dec 31 23:59:59 1969 GMT"),
+        (3, now.unix_timestamp() + 86400 * 365, ""),
+        (4, 2_524_608_000, "Jan  1 00:00:00 2050 GMT"),
+        (5, 253_402_300_799, "Dec 31 23:59:59 9999 GMT"),
+    ];
+    let issuer = Issuer::from_ca_cert_der(&ca.to_der()?.into(), KeyPair::try_from(key.private_key_to_pkcs8()?)?)?;
+    let crl = CertificateRevocationListParams {
+        this_update: now,
+        next_update: now + Duration::hours(1),
+        crl_number: SerialNumber::from(1u64),
+        issuing_distribution_point: None,
+        revoked_certs: revocations.iter().map(|(serial, revoked_at, _)| Ok(RevokedCertParams {
+            serial_number: SerialNumber::from(*serial as u64),
+            revocation_time: OffsetDateTime::from_unix_timestamp(*revoked_at)?,
+            reason_code: None,
+            invalidity_date: None,
+        })).collect::<Result<_>>()?,
+        key_identifier_method: KeyIdMethod::Sha256,
+    }.signed_by(&issuer)?;
+    let ca_id = import_ca_with_crl(&client, &ca, &key, Some(crl.pem()?)).await?;
+
+    let sha256 = MessageDigest::sha256();
+    for (serial, revoked_at, expected) in revocations {
+        let cert = cert_with_serial(&ca, &key, serial)?;
+        let response = post(&client, ca_id, &request(&cert, &ca, sha256)?).await?;
+        assert_eq!(verified_status(&response, &cert, &ca, sha256)?, OcspCertStatus::REVOKED);
+
+        let response = OcspResponse::from_der(&response)?.basic()?;
+        let status = response.find_status(&*OcspCertId::from_cert(sha256, &cert, &ca)?).unwrap();
+        let revocation_time = status.revocation_time.unwrap().to_string();
+        match expected {
+            "" => assert_eq!(revocation_time, Asn1Time::from_unix(revoked_at)?.to_string()),
+            _ => assert_eq!(revocation_time, expected),
+        }
+    }
+    let cert = cert_with_serial(&ca, &key, 6)?;
+    assert_eq!(status(&client, ca_id, &cert, &ca).await?, OcspCertStatus::GOOD);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_cache_control() -> Result<()> {
+    let client = new_client().await;
+    let issuer = ca_cert(&client, 1).await?;
+    let (_, cert) = new_leaf(&client, 1).await?;
+    let request = request(&cert, &issuer, MessageDigest::sha1())?;
+
+    // Only a signed response to a GET request without nonce is the same for everyone who asks
+    for (ca_id, request, expected) in [
+        (1, request.clone(), "public, max-age=3540, no-transform, must-revalidate"),
+        (1, with_nonce(&request, &[7; 16]), "no-store"),
+        (1, b"not an OCSP request".to_vec(), "no-store"),
+        (99, request.clone(), "no-store"),
+    ] {
+        let response = client.get(format!("/ocsp/{ca_id}/{}", BASE64_STANDARD.encode(&request))).dispatch().await;
+        assert_eq!(response.status(), Status::Ok);
+        assert_eq!(response.headers().get_one("Cache-Control"), Some(expected));
+        // `post` checks that the same request is not cached over POST
+        post(&client, ca_id, &request).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_limits_certificates_per_request() -> Result<()> {
+    let client = new_client().await;
+    let issuer = ca_cert(&client, 1).await?;
+    let (_, cert) = new_leaf(&client, 1).await?;
+    let sha1 = MessageDigest::sha1();
+
+    let mut request = OcspRequest::new()?;
+    for _ in 0..8 {
+        request.add_id(OcspCertId::from_cert(sha1, &cert, &issuer)?)?;
+    }
+    let response = post(&client, 1, &request.to_der()?).await?;
+    assert_eq!(verified_status(&response, &cert, &issuer, sha1)?, OcspCertStatus::GOOD);
+
+    request.add_id(OcspCertId::from_cert(sha1, &cert, &issuer)?)?;
+    assert_eq!(error_status(&post(&client, 1, &request.to_der()?).await?)?, OcspResponseStatus::MALFORMED_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_deleted_revoked_certificate_stays_revoked() -> Result<()> {
     let client = new_client().await;
     let issuer = ca_cert(&client, 1).await?;
@@ -245,7 +376,7 @@ async fn test_deleted_revoked_certificate_stays_revoked() -> Result<()> {
 async fn test_revoked_intermediate_ca_is_revoked_at_parent() -> Result<()> {
     let client = new_client().await;
     let root = ca_cert(&client, 1).await?;
-    let intermediate_id = client.create_intermediate_ca("Intermediate CA").await?;
+    let intermediate_id = new_intermediate(&client).await?;
     let intermediate = ca_cert(&client, intermediate_id).await?;
     let (_, leaf) = new_leaf(&client, intermediate_id).await?;
     assert_eq!(status(&client, 1, &intermediate, &root).await?, OcspCertStatus::GOOD);
@@ -339,7 +470,7 @@ async fn test_new_certificates_name_the_responder() -> Result<()> {
     let root = ca_cert(&client, 1).await?;
     assert!(ocsp_uris(&root.to_der()?)?.is_empty());
 
-    let intermediate_id = client.create_intermediate_ca("Intermediate CA").await?;
+    let intermediate_id = new_intermediate(&client).await?;
     let intermediate = ca_cert(&client, intermediate_id).await?;
     assert_eq!(ocsp_uris(&intermediate.to_der()?)?, ["http://dummy-ocsp/ocsp/1"]);
 

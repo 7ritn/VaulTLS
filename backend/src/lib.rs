@@ -141,6 +141,7 @@ pub async fn create_rocket() -> Rocket<Build> {
         false => info!("ACME is inactive.")
     }
 
+    certs::ocsp::check_url().expect("Invalid OCSP configuration");
     match certs::ocsp::is_enabled() {
         true => info!("OCSP is active."),
         false => info!("OCSP is inactive.")
