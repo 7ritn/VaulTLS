@@ -85,23 +85,18 @@ impl Password {
         Ok(password_hash_string.to_string())
     }
     
-    /// Hashes a password using Argon2 server-side
-    pub(crate) fn new_server_hash(password: &str) -> Result<Password, ApiError> {
-        let password_hash_string = ARGON2.hash_password(password.as_bytes())
-            .map_err(|_| ApiError::Other("Failed to hash password".to_string()))?
-            .to_string();
-
-        if password.starts_with("$argon2id") {
-            Ok(Password::V2(password_hash_string))
+    /// Accepts both the plaintext and the hash sent by the web UI
+    pub(crate) fn new(password: &str) -> Result<Password, ApiError> {
+        let client_hash = if password.starts_with("$argon2id") {
+            password.to_string()
         } else {
-            Ok(Password::V1(password_hash_string))
-        }
+            Self::client_hash(password)?
+        };
+        Ok(Password::V2(ARGON2.hash_password(client_hash.as_bytes())?.to_string()))
     }
-    
 
-    /// Hashes a password using Argon2 performing the steps of both the frontend and backend
-    pub(crate) fn new_double_hash(password: &str) -> Result<Password, ApiError> {
-        let first_hash = Self::client_hash(password)?;
-        Self::new_server_hash(&first_hash)
+    #[cfg(feature = "test-mode")]
+    pub(crate) fn new_v1(password: &str) -> Result<Password, ApiError> {
+        Ok(Password::V1(ARGON2.hash_password(password.as_bytes())?.to_string()))
     }
 }

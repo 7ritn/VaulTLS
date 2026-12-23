@@ -1,4 +1,5 @@
 use crate::common::constants::{TEST_CA_NAME, TEST_PASSWORD, TEST_SERVER_CERT_NAME, TEST_USER_EMAIL};
+use crate::common::helper::client_hash;
 use crate::common::test_client::VaulTLSClient;
 use anyhow::Result;
 use const_format::concatcp;
@@ -387,6 +388,21 @@ async fn test_server_cert_san_validation() -> Result<()> {
     let san = cert_x509.subject_alternative_name()?.expect("No SAN extension");
     let names: Vec<String> = san.value.general_names.iter().map(|name| name.to_string()).collect();
     assert_eq!(names, ["IPAddress(c0:a8:01:01)", "DNSName(*.home.lan)", "DNSName(app_backend)"]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_failed_v1_login_matches_unknown_user() -> Result<()> {
+    let client = VaulTLSClient::new_setup().await;
+    client.store_v1_password(TEST_USER_EMAIL, TEST_PASSWORD).await;
+
+    let unknown_user = client.try_login("unknown@example.com", "wrong").await?;
+    assert_eq!(unknown_user.0, Status::Unauthorized);
+
+    assert_eq!(client.try_login(TEST_USER_EMAIL, "wrong").await?, unknown_user);
+    // The hash the web UI sends cannot be checked against a V1 hash, even for the right password
+    assert_eq!(client.try_login(TEST_USER_EMAIL, &client_hash(TEST_PASSWORD)).await?, unknown_user);
 
     Ok(())
 }

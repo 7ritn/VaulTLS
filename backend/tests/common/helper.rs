@@ -1,3 +1,5 @@
+use argon2::PasswordHasher;
+use vaultls::constants::ARGON2;
 use std::io::{Cursor, Read};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
@@ -39,4 +41,10 @@ pub fn extract_ssh_cert_key_bundle(zip_data: &[u8]) -> Result<(Certificate, Priv
     let key = ssh_key::PrivateKey::from_openssh(&key_str)?;
 
     Ok((cert, key))
+}
+
+pub(crate) fn client_hash(password: &str) -> String {
+    ARGON2.hash_password_with_salt(password.as_bytes(), b"VaulTLSVaulTLSVaulTLSVaulTLS")
+        .expect("hash_password")
+        .to_string()
 }

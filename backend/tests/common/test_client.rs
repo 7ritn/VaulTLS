@@ -402,6 +402,26 @@ impl VaulTLSClient {
         vaultls::run_expiry_check_once(self.rocket()).await;
     }
 
+    pub(crate) async fn store_v1_password(&self, email: &str, password: &str) {
+        vaultls::store_v1_password(self.rocket(), email, password).await;
+    }
+
+    pub(crate) async fn try_login(&self, user_email: &str, user_password: &str) -> Result<(Status, String)> {
+        let login_data = LoginRequest{
+            email: user_email.to_string(),
+            password: user_password.to_string()
+        };
+
+        let response = self
+            .post("/auth/login")
+            .header(ContentType::JSON)
+            .body(serde_json::to_string(&login_data)?)
+            .dispatch()
+            .await;
+
+        Ok((response.status(), response.into_string().await.unwrap_or_default()))
+    }
+
     pub(crate) async fn create_second_ca(&self) -> Result<()> {
         let (status, _) = self.create_tls_ca(TEST_SECOND_CA_NAME, 15, TimespanUnit::Year, None, None).await?;
         assert_eq!(status, Status::Ok);

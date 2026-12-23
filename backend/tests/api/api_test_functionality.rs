@@ -5,7 +5,7 @@ use std::fs;
 use std::process::Command;
 use x509_parser::revocation_list::CertificateRevocationList;
 use crate::common::constants::*;
-use crate::common::helper::{extract_ssh_cert_key_bundle, get_timestamp_ms, get_timestamp_s};
+use crate::common::helper::{client_hash, extract_ssh_cert_key_bundle, get_timestamp_ms, get_timestamp_s};
 use crate::common::test_client::VaulTLSClient;
 use anyhow::{anyhow, Result};
 use const_format::{concatcp, formatcp};
@@ -146,6 +146,50 @@ async fn test_login_hash() -> Result<()> {
     let password_hash = ARGON2.hash_password_with_salt(TEST_PASSWORD.as_bytes(), salt_str.as_bytes()).expect("hash_password");
 
     client.login(TEST_USER_EMAIL, &password_hash.to_string()).await
+}
+
+#[tokio::test]
+async fn test_plaintext_login_migrates_v1_password() -> Result<()> {
+    let client = VaulTLSClient::new_setup().await;
+    client.store_v1_password(TEST_USER_EMAIL, TEST_PASSWORD).await;
+
+    client.login(TEST_USER_EMAIL, TEST_PASSWORD).await?;
+    client.logout().await?;
+
+    client.login(TEST_USER_EMAIL, &client_hash(TEST_PASSWORD)).await
+}
+
+#[tokio::test]
+async fn test_plaintext_setup_allows_hashed_login() -> Result<()> {
+    let client = VaulTLSClient::new_setup().await;
+
+    client.login(TEST_USER_EMAIL, &client_hash(TEST_PASSWORD)).await
+}
+
+#[tokio::test]
+async fn test_plaintext_user_creation_allows_hashed_login() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+    client.create_user().await?;
+    client.logout().await?;
+
+    client.login(TEST_SECOND_USER_EMAIL, &client_hash(TEST_PASSWORD)).await
+}
+
+#[tokio::test]
+async fn test_plaintext_password_change_allows_hashed_login() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+
+    let response = client
+        .post("/auth/change_password")
+        .header(ContentType::JSON)
+        .body(serde_json::json!({ "old_password": TEST_PASSWORD, "new_password": "new password" }).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(response.status(), Status::Ok);
+    drop(response);
+    client.logout().await?;
+
+    client.login(TEST_USER_EMAIL, &client_hash("new password")).await
 }
 
 #[tokio::test]

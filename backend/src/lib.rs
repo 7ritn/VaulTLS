@@ -102,7 +102,7 @@ pub async fn create_rocket() -> Rocket<Build> {
     if let Ok(email) = env::var("VAULTLS_ACCOUNT_EMAIL") && let Some(password) = get_secret("VAULTLS_ACCOUNT_PASSWORD") {
         info!("Setting password for user {} and exiting", email);
         let user = db.get_user_by_email(email.clone()).await.expect("Failed to find user");
-        let password_hash = Password::new_double_hash(&password).expect("Failed to hash password");
+        let password_hash = Password::new(&password).expect("Failed to hash password");
         db.set_user_password(user.id, password_hash).await.expect("Failed to set password");
         info!("Password for user {} successfully set. Exiting.", email);
         std::process::exit(0);
@@ -320,4 +320,12 @@ pub async fn create_test_rocket() -> Rocket<Build> {
 pub async fn run_expiry_check_once(rocket: &Rocket<rocket::Orbit>) {
     let state = rocket.state::<AppState>().expect("AppState is managed");
     crate::notification::notifier::check_expiring_certs(&state.db, state.mailer.clone()).await;
+}
+
+#[cfg(feature = "test-mode")]
+pub async fn store_v1_password(rocket: &Rocket<rocket::Orbit>, email: &str, password: &str) {
+    let state = rocket.state::<AppState>().expect("AppState is managed");
+    let user = state.db.get_user_by_email(email.to_string()).await.expect("User exists");
+    let password_hash = Password::new_v1(password).expect("Failed to hash password");
+    state.db.set_user_password(user.id, password_hash).await.expect("Failed to set password");
 }
