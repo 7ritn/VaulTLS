@@ -3,7 +3,7 @@ use crate::data::enums::{CAType, CertificateRenewMethod, UserRole};
 use crate::data::objects::{Name, User};
 use crate::helper::get_secret;
 use anyhow::anyhow;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use include_dir::{include_dir, Dir};
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -264,7 +264,7 @@ impl VaulTLSDB {
                 Some(ca_id) => stmt.query(params![ca_id])?
             };
 
-            let row = rows.next()?.ok_or_else(|| anyhow!("No CA found"))?;
+            let row = rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows).context("No CA found")?;
             Ok(CA {
                 id: row.get(0)?,
                 name: row.get(1).unwrap_or_default(),
@@ -465,6 +465,19 @@ impl VaulTLSDB {
             let mut stmt = conn.prepare("SELECT serial, MIN(revoked_at) FROM revocations WHERE ca_id = ?1 GROUP BY serial ORDER BY MIN(revoked_at), serial")?;
             let rows = stmt.query(params![ca_id])?;
             Ok(rows.map(|row| Ok((row.get(0)?, row.get(1)?))).collect()?)
+        })
+    }
+
+    /// Returns when the serial of a CA was revoked, or `None` if it is not revoked.
+    /// The serial has no leading zeros. Only the serial 0 may be stored with one, depending on how it was read.
+    pub(crate) async fn get_revocation_time(&self, ca_id: i64, serial: Vec<u8>) -> Result<Option<i64>> {
+        db_do!(self.pool, |conn: &Connection| {
+            let padded_serial = [&[0], serial.as_slice()].concat();
+            Ok(conn.query_row(
+                "SELECT MIN(revoked_at) FROM revocations WHERE ca_id = ?1 AND serial IN (?2, ?3)",
+                params![ca_id, serial, padded_serial],
+                |row| row.get(0),
+            )?)
         })
     }
 

@@ -31,7 +31,7 @@ use vaultls::data::enums::{CAType, CertificateRenewMethod, CertificateType, KeyA
 use vaultls::data::objects::User;
 use x509_parser::asn1_rs::FromDer;
 use x509_parser::extensions::{DistributionPointName, ParsedExtension};
-use x509_parser::oid_registry::OID_X509_EXT_CRL_DISTRIBUTION_POINTS;
+use x509_parser::oid_registry::{OID_PKIX_AUTHORITY_INFO_ACCESS, OID_X509_EXT_CRL_DISTRIBUTION_POINTS};
 use x509_parser::prelude::{RevokedCertificate, X509Certificate};
 use vaultls::certs::common::{Certificate, CA};
 use vaultls::constants::ARGON2;
@@ -218,6 +218,29 @@ async fn test_download_client_certificate() -> Result<()> {
         },
         _ => return Err(anyhow!("No CRL DP extension"))
     }
+
+    Ok(())
+}
+
+/// With `VAULTLS_OCSP_URL` set, OCSP is tested in `tests/ocsp.rs`.
+#[tokio::test]
+async fn test_ocsp_is_off_by_default() -> Result<()> {
+    let client = VaulTLSClient::new_with_cert().await;
+
+    let cert_der = client.download_cert_as_p12("1").await?;
+    let (_, cert_x509) = X509Certificate::from_der(&cert_der)?;
+    assert!(cert_x509.get_extension_unique(&OID_PKIX_AUTHORITY_INFO_ACCESS)?.is_none());
+
+    // A valid request, so only the missing setting can be the reason
+    let cert = X509::from_der(&cert_der)?;
+    let issuer = X509::from_der(&client.download_current_tls_ca().await?.contents)?;
+    let mut request = openssl::ocsp::OcspRequest::new()?;
+    request.add_id(openssl::ocsp::OcspCertId::from_cert(openssl::hash::MessageDigest::sha1(), &cert, &issuer)?)?;
+    let request = request.to_der()?;
+    let response = client.post("/ocsp/1").body(&request).dispatch().await;
+    assert_eq!(response.status(), Status::NotFound);
+    let response = client.get(format!("/ocsp/1/{}", BASE64_STANDARD.encode(&request))).dispatch().await;
+    assert_eq!(response.status(), Status::NotFound);
 
     Ok(())
 }

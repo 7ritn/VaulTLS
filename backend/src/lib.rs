@@ -141,6 +141,12 @@ pub async fn create_rocket() -> Rocket<Build> {
         false => info!("ACME is inactive.")
     }
 
+    certs::ocsp::check_url().expect("Invalid OCSP configuration");
+    match certs::ocsp::is_enabled() {
+        true => info!("OCSP is active."),
+        false => info!("OCSP is inactive.")
+    }
+
     // Migrate certs
     migrate_ca_storage().expect("Failed migrating CA storage paths");
 
@@ -224,6 +230,7 @@ pub async fn create_rocket() -> Rocket<Build> {
         )
         .mount("/api/acme", acme::protocol_routes())
         .attach(acme::NonceFairing)
+        .mount("/ocsp", certs::ocsp::routes())
         .mount(
             "/api",
             make_rapidoc(&RapiDocConfig {
@@ -314,6 +321,7 @@ pub async fn create_test_rocket() -> Rocket<Build> {
                 update_user
             ],
         )
+        .mount("/ocsp", certs::ocsp::routes())
 }
 
 #[cfg(feature = "test-mode")]

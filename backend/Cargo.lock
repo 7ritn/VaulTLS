@@ -258,6 +258,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "x509-parser",
+ "yasna",
  "zip",
 ]
 
