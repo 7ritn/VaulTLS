@@ -107,6 +107,19 @@ and as download via the API endpoint `/api/certificates/ca/download`.
 
 Further API documentation is available at the endpoint `/api`
 
+### API Tokens
+Scripts can use an API token instead of logging in. Admins create and delete tokens on the settings page or via `/api/tokens`. A token acts as the user chosen when it was created, with that user's current role:
+```sh
+curl -H "Authorization: Bearer vtls_..." https://vaultls.example.com/api/certificates
+```
+- The token is only shown once, VaulTLS stores just its SHA-256 hash.
+- Tokens expire after at most one year. Deleting a token takes effect immediately, deleting a user also deletes their tokens.
+- Creating or importing certificates requires a token of an admin. Such a token can also revoke certificates, download private keys and create, revoke or delete CAs, so keep it safe.
+- Managing tokens, creating, changing or deleting users, reading or changing settings, changing a password, importing a CA, setting the predecessor of a CA and creating or changing ACME accounts require a normal login. With a token these endpoints return 403.
+- Tokens also work when password login is disabled. Changing a password does not affect tokens. If a user is removed only at the OIDC provider, their tokens stay valid until they expire or are deleted.
+
+If a request has an API token, the login cookie is ignored, also if the token is invalid. Other `Authorization` headers, such as the HTTP basic auth of a reverse proxy, have no effect.
+
 ### Intermediate TLS CAs
 You can create an intermediate TLS CA from the CA tab by selecting its parent CA. Leave the parent empty to create a root CA. The intermediate CA's validity period cannot extend beyond its parent's validity period.
 

@@ -10,15 +10,16 @@ use rocket::serde::json::Json;
 use rocket::http::{Cookie, CookieJar, SameSite};
 use tracing::{debug, error, info, trace, warn};
 use crate::acme::domain::is_valid_dns_name;
+use crate::auth::api_token::{generate_api_token, hash_api_token};
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
-use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
+use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged, SessionAuthenticated, SessionPrivileged};
 use crate::certs::common::{get_password, save_ca, Certificate, CA};
 use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, crl_needs_renewal, renew_crl_if_needed, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
 use crate::constants::VAULTLS_VERSION;
-use crate::data::api::{CallbackQuery, CertificatePassword, ChangePasswordRequest, CreateCARequest, CreateUserCertificateRequest, CreateUserRequest, DownloadResponse, ImportCARequest, ImportUserCertificateRequest, IsSetupResponse, LoginRequest, SetCAPredecessorRequest, SetupRequest};
+use crate::data::api::{ApiToken, CallbackQuery, CertificatePassword, ChangePasswordRequest, CreateApiTokenRequest, CreateApiTokenResponse, CreateCARequest, CreatedApiToken, CreateUserCertificateRequest, CreateUserRequest, DownloadResponse, ImportCARequest, ImportUserCertificateRequest, IsSetupResponse, LoginRequest, SetCAPredecessorRequest, SetupRequest};
 use crate::data::enums::{CAType, CertificateType, DataFormat, KeyAlgorithm, PasswordRule, TimespanUnit, UserRole};
 use crate::data::error::ApiError;
 use crate::data::objects::{AppState, Name, User};
@@ -177,11 +178,11 @@ pub(crate) async fn login(
 
 #[openapi(tag = "Authentication")]
 #[post("/auth/change_password", data = "<change_pass_req>")]
-/// Endpoint to change password.
+/// Endpoint to change password. Not available with an API token.
 pub(crate) async fn change_password(
     state: &State<AppState>,
     change_pass_req: Json<ChangePasswordRequest>,
-    authentication: Authenticated
+    authentication: SessionAuthenticated
 ) -> Result<(), ApiError> {
     let user_id = authentication.claims.id;
     let user = state.db.get_user(user_id).await?;
@@ -213,7 +214,7 @@ pub(crate) async fn change_password(
 /// Endpoint to logout.
 pub(crate) async fn logout(
     jar: &CookieJar<'_>,
-    authentication: Option<Authenticated>
+    authentication: Option<SessionAuthenticated>
 ) -> Result<(), ApiError> {
     if let Some(authentication) = authentication {
         invalidate_token(&authentication.claims.jti);
@@ -392,7 +393,7 @@ fn resolve_key_algorithm(requested: Option<KeyAlgorithm>, issuer: &CA) -> KeyAlg
 
 #[openapi(tag = "CA")]
 #[post("/certificates/ca/import", format = "json", data = "<payload>")]
-/// Import an existing CA.
+/// Import an existing CA. Not available with an API token.
 /// `cert` and `key` can be PEM-encoded strings or base64-encoded DER-encoded binary data.
 /// `crl` (optional) can also be PEM or base64 DER.
 /// The `format` field specifies whether the input is `PEM` or `DER`.
@@ -401,7 +402,7 @@ fn resolve_key_algorithm(requested: Option<KeyAlgorithm>, issuer: &CA) -> KeyAlg
 pub(crate) async fn import_ca(
     state: &State<AppState>,
     payload: Json<ImportCARequest>,
-    _authentication: AuthenticatedPrivileged
+    _authentication: SessionPrivileged
 ) -> Result<Json<i64>, ApiError> {
     let cert_bytes = match payload.format {
         DataFormat::PEM => payload.cert.as_bytes().to_vec(),
@@ -896,12 +897,12 @@ pub(crate) async fn fetch_certificate_password(
 
 #[openapi(tag = "Certificates")]
 #[put("/certificates/ca/<id>/predecessor", format = "json", data = "<payload>")]
-/// Set the predecessor of a CA that has none yet. Requires admin role.
+/// Set the predecessor of a CA that has none yet. Requires admin role. Not available with an API token.
 pub(crate) async fn set_ca_predecessor(
     state: &State<AppState>,
     id: i64,
     payload: Json<SetCAPredecessorRequest>,
-    _authentication: AuthenticatedPrivileged
+    _authentication: SessionPrivileged
 ) -> Result<(), ApiError> {
     let ca = state.db.get_ca_by_id(id).await.map_err(|_| ApiError::NotFound(None))?;
     ensure_ca_not_revoked(&ca)?;
@@ -1090,10 +1091,10 @@ pub(crate) async fn download_crl(
 
 #[openapi(tag = "Settings")]
 #[get("/settings")]
-/// Fetch application settings. Requires admin role.
+/// Fetch application settings. Requires admin role. Not available with an API token.
 pub(crate) async fn fetch_settings(
     state: &State<AppState>,
-    _authentication: AuthenticatedPrivileged
+    _authentication: SessionPrivileged
 ) -> Result<Json<FrontendSettings>, ApiError> {
     let frontend_settings = FrontendSettings(state.settings.clone());
     Ok(Json(frontend_settings))
@@ -1101,11 +1102,11 @@ pub(crate) async fn fetch_settings(
 
 #[openapi(tag = "Settings")]
 #[put("/settings", format = "json", data = "<payload>")]
-/// Update application settings. Requires admin role.
+/// Update application settings. Requires admin role. Not available with an API token.
 pub(crate) async fn update_settings(
     state: &State<AppState>,
     payload: Json<InnerSettings>,
-    _authentication: AuthenticatedPrivileged
+    _authentication: SessionPrivileged
 ) -> Result<(), ApiError> {
     let mut oidc = state.oidc.lock().await;
 
@@ -1160,11 +1161,11 @@ pub(crate) async fn get_users(
 
 #[openapi(tag = "Users")]
 #[post("/users", format = "json", data = "<payload>")]
-/// Create a new user. Requires admin role.
+/// Create a new user. Requires admin role. Not available with an API token.
 pub(crate) async fn create_user(
     state: &State<AppState>,
     payload: Json<CreateUserRequest>,
-    _authentication: AuthenticatedPrivileged
+    _authentication: SessionPrivileged
 ) -> Result<Json<i64>, ApiError> {
     let trim_password = payload.password.as_deref().unwrap_or("").trim();
 
@@ -1197,12 +1198,12 @@ pub(crate) async fn create_user(
 
 #[openapi(tag = "Users")]
 #[put("/users/<id>", format = "json", data = "<payload>")]
-/// Update a user. Requires admin role.
+/// Update a user. Requires admin role. Not available with an API token.
 pub(crate) async fn update_user(
     state: &State<AppState>,
     id: i64,
     payload: Json<User>,
-    authentication: Authenticated
+    authentication: SessionAuthenticated
 ) -> Result<(), ApiError> {
     if authentication.claims.id != id && authentication.claims.role != UserRole::Admin {
         return Err(ApiError::Forbidden(None))
@@ -1226,15 +1227,84 @@ pub(crate) async fn update_user(
 
 #[openapi(tag = "Users")]
 #[delete("/users/<id>")]
-/// Delete a user. Requires admin role.
+/// Delete a user. Requires admin role. Not available with an API token.
 pub(crate) async fn delete_user(
     state: &State<AppState>,
     id: i64,
-    _authentication: AuthenticatedPrivileged
+    _authentication: SessionPrivileged
 ) -> Result<(), ApiError> {
     state.db.delete_user(id).await?;
 
     info!(user=?id, "User deleted.");
+
+    Ok(())
+}
+
+#[openapi(tag = "API tokens")]
+#[get("/tokens")]
+/// Returns a list of all API tokens, without the tokens themselves. Requires admin role. Not available with an API token.
+pub(crate) async fn get_api_tokens(
+    state: &State<AppState>,
+    _authentication: SessionPrivileged
+) -> Result<Json<Vec<ApiToken>>, ApiError> {
+    let tokens = state.db.get_all_api_tokens().await?;
+    Ok(Json(tokens))
+}
+
+#[openapi(tag = "API tokens")]
+#[post("/tokens", format = "json", data = "<payload>")]
+/// Create an API token that acts as the given user. Requires admin role. Not available with an API token.
+/// `expires_on` is a Unix timestamp in milliseconds, at most one year ahead.
+/// The token is only returned once.
+pub(crate) async fn create_api_token(
+    state: &State<AppState>,
+    payload: Json<CreateApiTokenRequest>,
+    authentication: SessionPrivileged
+) -> Result<CreatedApiToken, ApiError> {
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("A name is required".to_string()));
+    }
+
+    let now = chrono::Utc::now();
+    let max_expires_on = now + chrono::Months::new(12);
+    if payload.expires_on <= now.timestamp_millis() {
+        return Err(ApiError::BadRequest("The expiry date must be in the future".to_string()));
+    }
+    if payload.expires_on > max_expires_on.timestamp_millis() {
+        return Err(ApiError::BadRequest("The expiry date must be at most one year ahead".to_string()));
+    }
+
+    let user = state.db.get_user(payload.user_id).await
+        .map_err(|_| ApiError::BadRequest(format!("The user {} does not exist", payload.user_id)))?;
+
+    let token = generate_api_token();
+    let id = state.db.insert_api_token(
+        name.to_string(),
+        user.id,
+        hash_api_token(&token),
+        now.timestamp_millis(),
+        payload.expires_on
+    ).await?;
+
+    info!(token_id = id, user_id = user.id, created_by = authentication.claims.id, "API token created.");
+
+    Ok(CreatedApiToken(CreateApiTokenResponse { id, token }))
+}
+
+#[openapi(tag = "API tokens")]
+#[delete("/tokens/<id>")]
+/// Revoke an API token. Requires admin role. Not available with an API token.
+pub(crate) async fn delete_api_token(
+    state: &State<AppState>,
+    id: i64,
+    authentication: SessionPrivileged
+) -> Result<(), ApiError> {
+    if !state.db.delete_api_token(id).await? {
+        return Err(ApiError::NotFound(None));
+    }
+
+    info!(token_id = id, deleted_by = authentication.claims.id, "API token deleted.");
 
     Ok(())
 }
