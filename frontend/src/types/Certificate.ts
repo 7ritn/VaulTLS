@@ -14,6 +14,8 @@ export enum CertificateRenewMethod {
     RenewAndNotify = 3
 }
 
+export type ProfileVariant = 'minimal' | 'complete';
+
 export interface Certificate {
     id: number;                           // Unique identifier for the certificate
     name: Name;                           // Certificate name

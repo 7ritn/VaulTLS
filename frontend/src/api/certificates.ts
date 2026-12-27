@@ -1,5 +1,5 @@
 import ApiClient from './ApiClient';
-import type {Certificate} from '@/types/Certificate';
+import type {Certificate, ProfileVariant} from '@/types/Certificate';
 import type {CertificateRequirements, ImportUserCertificateRequest} from "@/types/CertificateRequirements.ts";
 
 export const fetchCertificates = async (): Promise<Certificate[]> => {
@@ -12,6 +12,10 @@ export const fetchCertificatePassword = async (id: number): Promise<string> => {
 
 export const downloadCertificate = async (id: number): Promise<void> => {
     return await ApiClient.download(`/certificates/${id}/download`);
+};
+
+export const downloadCertificateProfile = async (id: number, variant: ProfileVariant): Promise<void> => {
+    return await ApiClient.download(`/certificates/${id}/profile`, { variant });
 };
 
 export const createCertificate = async (certReq: CertificateRequirements): Promise<number> => {

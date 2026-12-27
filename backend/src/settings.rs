@@ -149,6 +149,10 @@ pub(crate) struct Common {
     default_language: String,
     #[serde(default = "default_true")]
     client_email_san: bool,
+    #[serde(default = "default_true")]
+    apple_profile_minimal: bool,
+    #[serde(default)]
+    apple_profile_complete: bool,
 }
 
 fn default_crl_hours() -> i64 { 7 * 24 }
@@ -185,6 +189,8 @@ impl Default for Common {
             crl_next_update_hours: 7 * 24,
             default_language: "en".to_string(),
             client_email_san: true,
+            apple_profile_minimal: true,
+            apple_profile_complete: false,
         }
     }
 }
@@ -378,6 +384,8 @@ impl InnerSettings {
         self.common.crl_next_update_hours.clamp(MIN_CRL_NEXT_UPDATE_HOURS, MAX_CRL_NEXT_UPDATE_HOURS)
     }
     fn get_client_email_san(&self) -> bool { self.common.client_email_san }
+    fn get_apple_profile_minimal(&self) -> bool { self.common.apple_profile_minimal }
+    fn get_apple_profile_complete(&self) -> bool { self.common.apple_profile_complete }
     fn get_db_encrypted(&self) -> bool { self.logic.db_encrypted }
     fn get_default_language(&self) -> &str { &self.common.default_language }
 
@@ -474,6 +482,14 @@ impl Settings {
     pub(crate) fn get_client_email_san(&self) -> bool {
         let settings = self.0.read();
         settings.get_client_email_san()
+    }
+    pub(crate) fn get_apple_profile_minimal(&self) -> bool {
+        let settings = self.0.read();
+        settings.get_apple_profile_minimal()
+    }
+    pub(crate) fn get_apple_profile_complete(&self) -> bool {
+        let settings = self.0.read();
+        settings.get_apple_profile_complete()
     }
     pub(crate) fn get_db_encrypted(&self) -> bool {
         let settings = self.0.read();

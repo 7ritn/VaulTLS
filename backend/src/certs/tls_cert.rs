@@ -8,7 +8,7 @@ use openssl::hash::MessageDigest;
 use openssl::pkcs12::Pkcs12;
 use openssl::pkey::PKey;
 use openssl::stack::Stack;
-use openssl::x509::{X509, X509Builder, X509NameBuilder, X509Req};
+use openssl::x509::{X509, X509Builder, X509NameBuilder, X509Ref, X509Req, X509VerifyResult};
 use openssl::x509::extension::{BasicConstraints as OpensslBasicConstraints, ExtendedKeyUsage as OpensslExtendedKeyUsage, SubjectAlternativeName as OpensslSubjectAlternativeName};
 use rcgen::{CertificateParams, DistinguishedName, DnType, Issuer, IsCa, KeyPair, KeyUsagePurpose, SerialNumber, SanType, BasicConstraints, CrlDistributionPoint};
 use rustls_pki_types::CertificateDer;
@@ -420,6 +420,12 @@ pub(crate) fn get_x509(cert: &Certificate) -> Result<Option<X509>, anyhow::Error
         }
         CertData::SshBundle(_) => return Ok(None),
     }))
+}
+
+/// Checks the issuer name (and key identifier, if present) as well as the signature.
+pub(crate) fn is_issued_by(cert: &X509Ref, issuer: &X509Ref) -> bool {
+    issuer.issued(cert) == X509VerifyResult::OK
+        && issuer.public_key().and_then(|key| cert.verify(&key)).unwrap_or(false)
 }
 
 /// Returns the SAN entries of a TLS certificate, or an empty list if it has none.

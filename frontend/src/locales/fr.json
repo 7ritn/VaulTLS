@@ -121,6 +121,13 @@
       "confirm": "Voulez-vous vraiment supprimer le certificat {name} ?",
       "disclaimer": "Avertissement : la suppression du certificat ne le révoque pas, il reste donc valide jusqu’à son expiration. Révoquez-le d’abord s’il ne doit plus être considéré comme fiable. Un certificat révoqué reste dans la CRL/KRL après sa suppression."
     },
+    "appleProfile": {
+      "minimal": "Profil Apple",
+      "minimalHelp": "Profil de configuration pour iPhone, iPad et Mac. L’appareil demande le mot de passe du certificat.",
+      "complete": "Profil Apple (complet)",
+      "title": "Profil Apple pour {name}",
+      "warning": "Ce fichier contient le mot de passe du certificat en clair et ajoute l’AC racine aux certificats de confiance de l’appareil. Gardez-le confidentiel et supprimez-le après l’installation."
+    },
     "issuerRevoked": "Émetteur révoqué",
     "renewalFailed": "Échec du renouvellement automatique : {error}"
   },
@@ -208,7 +215,11 @@
       "crlWeeks": "Semaine(s)",
       "defaultLanguage": "Langue par défaut",
       "clientEmailSan": "Inclure l’e-mail de l’utilisateur dans les certificats client",
-      "clientEmailSanHelp": "Ajoute l’adresse e-mail du propriétaire comme entrée SAN. S’applique aux nouveaux certificats ; les renouvellements conservent le choix du certificat d’origine."
+      "clientEmailSanHelp": "Ajoute l’adresse e-mail du propriétaire comme entrée SAN. S’applique aux nouveaux certificats ; les renouvellements conservent le choix du certificat d’origine.",
+      "appleProfileMinimal": "Proposer les profils Apple",
+      "appleProfileMinimalHelp": "Permet aux utilisateurs de télécharger les certificats client TLS sous forme de profil de configuration (.mobileconfig) pour iPhone, iPad et Mac.",
+      "appleProfileComplete": "Proposer les profils Apple complets",
+      "appleProfileCompleteHelp": "Ces profils contiennent aussi le mot de passe du certificat en clair et installent l’AC racine."
     },
     "mail": {
       "heading": "E-mail",

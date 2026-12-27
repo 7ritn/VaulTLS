@@ -18,6 +18,8 @@ pub struct IsSetupResponse {
     pub password: bool,
     pub oidc: String,
     pub default_language: String,
+    pub apple_profile_minimal: bool,
+    pub apple_profile_complete: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -145,6 +147,38 @@ impl OpenApiResponderInner for DownloadResponse {
                         },
                     );
                     content
+                },
+                ..Default::default()
+            }),
+        );
+
+        Ok(responses)
+    }
+}
+
+/// An Apple configuration profile. It may contain the certificate password, so it must not be cached.
+#[derive(Debug)]
+pub struct ProfileResponse(pub DownloadResponse);
+
+impl<'r> Responder<'r, 'static> for ProfileResponse {
+    fn respond_to(self, req: &'r Request<'_>) -> rocket::response::Result<'static> {
+        Response::build_from(self.0.respond_to(req)?)
+            .header(ContentType::new("application", "x-apple-aspen-config"))
+            .header(Header::new("Cache-Control", "no-store"))
+            .ok()
+    }
+}
+
+impl OpenApiResponderInner for ProfileResponse {
+    fn responses(_gen: &mut OpenApiGenerator) -> Result<Responses, OpenApiError> {
+        let mut responses = Responses::default();
+
+        responses.responses.insert(
+            "200".to_string(),
+            RefOr::Object(OAResponse {
+                description: "Apple configuration profile".to_string(),
+                content: okapi::map! {
+                    "application/x-apple-aspen-config".to_string() => MediaType::default(),
                 },
                 ..Default::default()
             }),

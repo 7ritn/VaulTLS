@@ -172,6 +172,16 @@ impl From<String> for DataFormat {
     }
 }
 
+/// Content of an Apple configuration profile.
+#[derive(serde::Deserialize, serde::Serialize, rocket::form::FromFormField, rocket_okapi::JsonSchema, Clone, Debug, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileVariant {
+    /// Only the client certificate
+    Minimal,
+    /// The client certificate with its password and its CA certificates
+    Complete,
+}
+
 /// Key algorithm used for newly generated TLS keys (CA, intermediate CA and leaf certificates).
 #[derive(Serialize_repr, Deserialize_repr, JsonSchema, TryFromPrimitive, Clone, Debug, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
