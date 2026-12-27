@@ -25,7 +25,7 @@ use crate::api::revoke_and_publish;
 use crate::certs::common::Certificate;
 use crate::data::error::ApiError;
 use crate::acme::domain::is_valid_dns_name;
-use crate::certs::tls_cert::issue_cert_from_csr;
+use crate::certs::tls_cert::{get_x509, issue_cert_from_csr};
 use crate::data::enums::{CertData, CertificateRenewMethod, CertificateType};
 use crate::data::objects::{AppState, Name};
 use crate::notification::notifier::notify_admins_acme_issued;
@@ -958,7 +958,7 @@ pub(crate) async fn revoke_cert(
             return Err(AcmeError::unauthorized("Certificate does not belong to this account"));
         }
 
-        revoke_acme_cert(state, cert_id).await
+        revoke_acme_cert(state, cert_id, &cert_der).await
 
     } else if let Some(jwk) = &header.jwk {
         verify_signature(&header.alg, jwk, &req.protected, &req.payload, &signature)?;
@@ -980,16 +980,30 @@ pub(crate) async fn revoke_cert(
             .map_err(|_| AcmeError::server_internal("DB error"))?
             .ok_or_else(AcmeError::not_found)?;
 
-        revoke_acme_cert(state, cert_id).await
+        revoke_acme_cert(state, cert_id, &cert_der).await
 
     } else {
         Err(AcmeError::malformed("Revocation request must include either kid or jwk"))
     }
 }
 
-async fn revoke_acme_cert(state: &State<AppState>, cert_id: i64) -> Result<Status, AcmeError> {
+async fn revoke_acme_cert(state: &State<AppState>, cert_id: i64, submitted_der: &[u8]) -> Result<Status, AcmeError> {
     let cert = state.db.get_user_cert_by_id(cert_id).await
         .map_err(|_| AcmeError::not_found())?;
+
+    // The serial is public and the submitted certificate may be self-signed, so a matching serial
+    // (and proof of the submitted certificate's key) says nothing about the stored certificate.
+    let stored_der = get_x509(&cert)
+        .and_then(|x509| Ok(x509.map(|x509| x509.to_der()).transpose()?))
+        .map_err(|e| {
+            error!("Failed to read certificate {cert_id}: {e:?}");
+            AcmeError::server_internal("Failed to read stored certificate")
+        })?;
+    if stored_der.as_deref() != Some(submitted_der) {
+        warn!("Refused ACME revocation of certificate {cert_id}: submitted certificate only shares its serial");
+        return Err(AcmeError::unauthorized("Certificate was not issued by this server"));
+    }
+
     let newly_revoked = revoke_and_publish(&state.db, &state.settings, &cert).await
         .map_err(|e| match e {
             ApiError::BadRequest(detail) => AcmeError::unauthorized(detail),

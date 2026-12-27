@@ -410,7 +410,7 @@ pub(crate) fn has_email_san(cert: &Certificate) -> Result<bool, anyhow::Error> {
 }
 
 /// Returns the X509 certificate of a TLS certificate, or `None` for SSH certificates.
-fn get_x509(cert: &Certificate) -> Result<Option<X509>, anyhow::Error> {
+pub(crate) fn get_x509(cert: &Certificate) -> Result<Option<X509>, anyhow::Error> {
     Ok(Some(match &cert.data {
         CertData::Pem(bytes) => X509::from_pem(bytes)?,
         CertData::Pkcs12(bytes) => {

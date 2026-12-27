@@ -5,7 +5,7 @@ use std::fs;
 use std::process::Command;
 use x509_parser::revocation_list::CertificateRevocationList;
 use crate::common::constants::*;
-use crate::common::helper::{extract_ssh_cert_key_bundle, get_timestamp_ms, get_timestamp_s};
+use crate::common::helper::{client_hash, extract_ssh_cert_key_bundle, get_timestamp_ms, get_timestamp_s};
 use crate::common::test_client::VaulTLSClient;
 use anyhow::{anyhow, Result};
 use const_format::{concatcp, formatcp};
@@ -48,7 +48,7 @@ async fn test_version() -> Result<()>{
 
     assert_eq!(response.status(), Status::Ok);
     assert_eq!(response.content_type(), Some(ContentType::Plain));
-    assert_eq!(response.into_string().await, Some("v1.4.0".into()));
+    assert_eq!(response.into_string().await, Some("v1.5.0".into()));
 
     Ok(())
 }
@@ -146,6 +146,23 @@ async fn test_login_hash() -> Result<()> {
     let password_hash = ARGON2.hash_password_with_salt(TEST_PASSWORD.as_bytes(), salt_str.as_bytes()).expect("hash_password");
 
     client.login(TEST_USER_EMAIL, &password_hash.to_string()).await
+}
+
+#[tokio::test]
+async fn test_plaintext_password_change_allows_hashed_login() -> Result<()> {
+    let client = VaulTLSClient::new_authenticated().await;
+
+    let response = client
+        .post("/auth/change_password")
+        .header(ContentType::JSON)
+        .body(serde_json::json!({ "old_password": TEST_PASSWORD, "new_password": "new password" }).to_string())
+        .dispatch()
+        .await;
+    assert_eq!(response.status(), Status::Ok);
+    drop(response);
+    client.logout().await?;
+
+    client.login(TEST_USER_EMAIL, &client_hash("new password")).await
 }
 
 #[tokio::test]
@@ -438,8 +455,9 @@ async fn test_intermediate_ca_issues_and_downloads_certificate() -> Result<()> {
     let ca_request = CreateCARequest {
         ca_name: "Intermediate CA".into(),
         ca_type: CAType::TLS,
-        validity_duration: Some(1),
-        validity_unit: Some(TimespanUnit::Year),
+        // Longer than the one-year certificates, shorter than the two-year root
+        validity_duration: Some(18),
+        validity_unit: Some(TimespanUnit::Month),
         parent_id: Some(1),
         predecessor_id: None,
         key_algorithm: None,
@@ -472,6 +490,11 @@ async fn test_intermediate_ca_issues_and_downloads_certificate() -> Result<()> {
     assert_eq!(intermediate_certificate.to_der()?, downloaded_intermediate.to_der()?);
     let root_pem = client.download_cert("ca/1").await?;
     let root_certificate = X509::from_pem(&root_pem)?;
+
+    let current_chain = X509::stack_from_pem(&client.download_cert("ca").await?)?;
+    assert_eq!(current_chain.len(), 2);
+    assert_eq!(current_chain[0].to_der()?, downloaded_intermediate.to_der()?);
+    assert_eq!(current_chain[1].to_der()?, root_certificate.to_der()?);
 
     let root_public_key = root_certificate.public_key()?;
     let intermediate_public_key = intermediate_certificate.public_key()?;
@@ -557,6 +580,10 @@ async fn test_revoke_intermediate_ca_updates_parent_crl() -> Result<()> {
 
     let certificate = client.create_client_cert(None, None, None).await?;
     assert_eq!(certificate.ca_id, 1);
+
+    let current_chain = X509::stack_from_pem(&client.download_cert("ca").await?)?;
+    assert_eq!(current_chain.len(), 1);
+    assert_eq!(current_chain[0].to_pem()?, client.download_cert("ca/1").await?);
 
     Ok(())
 }
@@ -1512,8 +1539,9 @@ fn key_algorithm_ca_request(name: &str, key_algorithm: Option<KeyAlgorithm>) -> 
     CreateCARequest {
         ca_name: name.into(),
         ca_type: CAType::TLS,
-        validity_duration: Some(1),
-        validity_unit: Some(TimespanUnit::Year),
+        // Longer than the one-year certificates, shorter than the two-year root
+        validity_duration: Some(18),
+        validity_unit: Some(TimespanUnit::Month),
         parent_id: Some(1),
         predecessor_id: None,
         key_algorithm,
