@@ -12,9 +12,9 @@ use tracing::{debug, error, info, trace, warn};
 use crate::acme::domain::is_valid_dns_name;
 use crate::auth::oidc_auth::OidcAuth;
 use crate::auth::password_auth::Password;
-use crate::auth::session_auth::{generate_token, invalidate_token, Authenticated, AuthenticatedPrivileged};
+use crate::auth::session_auth::{generate_token, Authenticated, AuthenticatedPrivileged};
 use crate::certs::apple_profile::{build_profile, profile_file_name, ProfileCAs};
-use crate::certs::common::{get_password, save_ca, Certificate, CA};
+use crate::certs::common::{current_tls_ca_chain_pem, get_password, publish_current_tls_ca, save_ca, Certificate, CA};
 use crate::certs::crl::{ca_serial, create_new_crl, create_crl_params, save_crl, create_and_save_crl, retrieve_crl, parse_imported_crl, crl_needs_renewal, renew_crl_if_needed, CRL_PUBLISH_LOCK};
 use crate::certs::ssh_cert::{create_and_save_krl, create_krl, get_ssh_pem, retrieve_krl, SSHCertificateBuilder};
 use crate::certs::tls_cert::{get_timestamp, get_tls_pem, parse_ca, parse_p12_metadata, TLSCertificateBuilder};
@@ -81,7 +81,7 @@ pub(crate) async fn setup(
     let mut password_hash = None;
     if let Some(password) = password {
         state.settings.set_password_enabled(true)?;
-        password_hash = Some(Password::new_server_hash(password)?);
+        password_hash = Some(Password::new(password)?);
     }
 
     let user = User{
@@ -121,6 +121,7 @@ pub(crate) async fn setup(
         }
         return Err(e);
     }
+    publish_current_tls_ca(&state.db).await;
 
     info!("VaulTLS was successfully set up.");
 
@@ -143,36 +144,28 @@ pub(crate) async fn login(
         warn!(user=login_req_opt.email, "Invalid email");
         ApiError::Unauthorized(Some("Invalid credentials".to_string()))
     })?;
-    if let Some(password_hash) = user.password_hash {
-        if password_hash.verify(&login_req_opt.password) {
-            let jwt_key = state.settings.get_jwt_key()?;
-            let token = generate_token(&jwt_key, user.id, user.role)?;
+    if let Some(password_hash) = &user.password_hash && password_hash.is_outdated() {
+        warn!(user=user.name, "Password hash is outdated and needs a reset");
+        return Err(ApiError::Unauthorized(Some("Invalid credentials".to_string())))
+    }
+    if let Some(password_hash) = user.password_hash && password_hash.verify(&login_req_opt.password) {
+        let jwt_key = state.settings.get_jwt_key()?;
+        let token = generate_token(&state.sessions, &jwt_key, user.id, user.role)?;
 
-            let mut cookie = Cookie::build(("auth_token", token))
-                .http_only(true)
-                .same_site(SameSite::Lax)
-                .secure(true);
+        let mut cookie = Cookie::build(("auth_token", token))
+            .http_only(true)
+            .same_site(SameSite::Lax)
+            .secure(true);
 
-            if let Ok(insecure) = env::var("VAULTLS_INSECURE") && insecure == "true" {
-                cookie = cookie.secure(false);
-            }
-
-            jar.add_private(cookie);
-
-            info!(user=user.name, "Successful password-based user login.");
-
-            if let Password::V1(_) = password_hash {
-                info!(user=user.name, "Migrating a user' password to V2.");
-                let migration_password = Password::new_double_hash(&login_req_opt.password)?;
-                state.db.set_user_password(user.id, migration_password).await?;
-            }
-
-            return Ok(());
-        } else if let Password::V1(hash_string) = password_hash {
-            // User tried to supply a hashed password, but has not been migrated yet
-            // Require user to supply plaintext password to log in
-            return Err(ApiError::Conflict(hash_string.to_string()))
+        if let Ok(insecure) = env::var("VAULTLS_INSECURE") && insecure == "true" {
+            cookie = cookie.secure(false);
         }
+
+        jar.add_private(cookie);
+
+        info!(user=user.name, "Successful password-based user login.");
+
+        return Ok(());
     }
     warn!(user=user.name, "Invalid password");
     Err(ApiError::Unauthorized(Some("Invalid credentials".to_string())))
@@ -202,7 +195,7 @@ pub(crate) async fn change_password(
         }
     }
 
-    let password_hash = Password::new_server_hash(&change_pass_req.new_password)?;
+    let password_hash = Password::new(&change_pass_req.new_password)?;
     state.db.set_user_password(user_id, password_hash).await?;
     // todo unset
 
@@ -215,11 +208,12 @@ pub(crate) async fn change_password(
 #[post("/auth/logout")]
 /// Endpoint to logout.
 pub(crate) async fn logout(
+    state: &State<AppState>,
     jar: &CookieJar<'_>,
     authentication: Option<Authenticated>
 ) -> Result<(), ApiError> {
     if let Some(authentication) = authentication {
-        invalidate_token(&authentication.claims.jti);
+        state.sessions.invalidate_token(&authentication.claims.jti);
     }
     jar.remove_private("auth_token");
     Ok(())
@@ -311,7 +305,7 @@ pub(crate) async fn oidc_callback(
             let user = state.db.register_oidc_user(user, link_by_email).await?;
 
             let jwt_key = state.settings.get_jwt_key()?;
-            let token = generate_token(&jwt_key, user.id, user.role)?;
+            let token = generate_token(&state.sessions, &jwt_key, user.id, user.role)?;
 
             let mut cookie = Cookie::build(("auth_token", token))
                 .http_only(true)
@@ -463,6 +457,7 @@ pub(crate) async fn import_ca(
         }
         Ok(())
     }).await?;
+    publish_current_tls_ca(&state.db).await;
 
     Ok(Json(ca.id))
 }
@@ -580,6 +575,9 @@ pub(crate) async fn create_ca(
         }
         Ok(())
     }).await?;
+    if ca.ca_type == CAType::TLS {
+        publish_current_tls_ca(&state.db).await;
+    }
     Ok(Json(ca.id))
 }
 
@@ -810,8 +808,7 @@ async fn send_notification_email(state: &State<AppState>, user_id: i64, cert: &C
 pub(crate) async fn download_current_tls_ca(
     state: &State<AppState>
 ) -> Result<DownloadResponse, ApiError> {
-    let ca = state.db.get_latest_tls_ca().await?;
-    let pem = get_tls_pem(&ca)?;
+    let pem = current_tls_ca_chain_pem(&state.db).await?.ok_or(ApiError::NotFound(None))?;
     Ok(DownloadResponse::new(pem, "ca_certificate.pem"))
 }
 
@@ -971,6 +968,7 @@ pub(crate) async fn delete_ca(
         return Err(ApiError::BadRequest("The CA still has user certificates attached to it.".to_string()));
     }
     state.db.delete_ca(id).await?;
+    publish_current_tls_ca(&state.db).await;
     Ok(())
 }
 
@@ -1004,6 +1002,7 @@ pub(crate) async fn revoke_ca(
     state.db.increase_ca_crl_number(parent.id, parent.crl_number).await?;
 
     info!(ca_id = id, parent_ca_id = parent_id, "Intermediate CA revoked");
+    publish_current_tls_ca(&state.db).await;
 
     let db = state.db.clone();
     let mailer = state.mailer.clone();
@@ -1219,7 +1218,7 @@ pub(crate) async fn create_user(
     };
 
     let password_hash = match password {
-        Some(p) => Some(Password::new_server_hash(p)?),
+        Some(p) => Some(Password::new(p)?),
         None => None,
     };
 
@@ -1278,6 +1277,7 @@ pub(crate) async fn delete_user(
     _authentication: AuthenticatedPrivileged
 ) -> Result<(), ApiError> {
     state.db.delete_user(id).await?;
+    state.sessions.invalidate_user_tokens(id);
 
     info!(user=?id, "User deleted.");
 

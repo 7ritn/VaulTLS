@@ -175,7 +175,10 @@ impl VaulTLSDB {
 
         for id in users.iter().map(|user| user.id) {
             let user = self.get_user(id).await?;
-            if let Some(stored_password) = user.password_hash && stored_password.verify("") {
+            let Some(stored_password) = user.password_hash else { continue };
+            if stored_password.is_outdated() {
+                warn!("User {} ({}) has an outdated password hash and can not log in with it. Reset the password using VAULTLS_ACCOUNT_EMAIL and VAULTLS_ACCOUNT_PASSWORD.", user.name, user.email);
+            } else if stored_password.verify("") {
                 // Password stored is empty
                 info!("Password for user {} is empty, disabling password", user.name);
                 self.unset_user_password(user.id).await?;
@@ -570,6 +573,16 @@ impl VaulTLSDB {
             Ok(conn.execute(
                 "UPDATE users SET password_hash = ?1 WHERE id=?2",
                 params![password_hash.to_string(), id]
+            ).map(|_| ())?)
+        })
+    }
+
+    #[cfg(feature = "test-mode")]
+    pub(crate) async fn set_stored_password(&self, email: String, stored_password: String) -> Result<()> {
+        db_do!(self.pool, |conn: &Connection| {
+            Ok(conn.execute(
+                "UPDATE users SET password_hash = ?1 WHERE email=?2",
+                params![stored_password, email]
             ).map(|_| ())?)
         })
     }
