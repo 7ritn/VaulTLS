@@ -6,7 +6,7 @@ use rocket::serde::json::Json;
 use rocket_okapi::openapi;
 use crate::acme::guard::AcmeEnabled;
 use crate::acme::types::{AcmeAccount, AdminAcmeOrder, CreateAcmeAccountRequest, CreateAcmeAccountResponse, UpdateAcmeAccountRequest};
-use crate::auth::session_auth::AuthenticatedPrivileged;
+use crate::auth::session_auth::{AuthenticatedPrivileged, SessionPrivileged};
 use crate::data::error::ApiError;
 use crate::data::objects::AppState;
 use uuid::Uuid;
@@ -35,9 +35,10 @@ pub async fn get_acme_accounts(
 
 #[openapi(tag = "ACME")]
 #[post("/acme/accounts", format = "json", data = "<req>")]
+/// Create an ACME account. Not available with an API token, as the account credentials would outlive the token.
 pub async fn create_acme_account(
     state: &State<AppState>,
-    auth: AuthenticatedPrivileged,
+    auth: SessionPrivileged,
     req: Json<CreateAcmeAccountRequest>,
     _acme: AcmeEnabled,
 ) -> Result<Json<CreateAcmeAccountResponse>, ApiError> {
@@ -54,7 +55,7 @@ pub async fn create_acme_account(
         eab_kid.clone(),
         eab_hmac_key.clone(),
         req.ca_id,
-        auth._claims.id,
+        auth.claims.id,
         req.auto_validate,
     ).await?;
 
@@ -68,9 +69,10 @@ pub async fn create_acme_account(
 
 #[openapi(tag = "ACME")]
 #[put("/acme/accounts/<id>", format = "json", data = "<req>")]
+/// Update an ACME account. Not available with an API token, as it could permanently widen what an account may issue.
 pub async fn update_acme_account(
     state: &State<AppState>,
-    _auth: AuthenticatedPrivileged,
+    _auth: SessionPrivileged,
     id: i64,
     req: Json<UpdateAcmeAccountRequest>,
     _acme: AcmeEnabled,

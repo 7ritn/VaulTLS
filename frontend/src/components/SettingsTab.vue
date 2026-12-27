@@ -296,6 +296,9 @@
           </div>
         </div>
       </div>
+
+      <!-- API Tokens Section -->
+      <ApiTokens />
     </div>
 
     <h2>{{ $t('settings.user.heading') }}</h2>
@@ -391,6 +394,7 @@ import { useUserStore } from "@/stores/users.ts";
 import { useSetupStore } from "@/stores/setup.ts";
 import { Encryption, PasswordRule, type Settings } from "@/types/Settings.ts";
 import { SUPPORTED_LOCALES } from '@/plugins/i18n';
+import ApiTokens from '@/components/ApiTokens.vue';
 
 // Stores
 const settingsStore = useSettingsStore();

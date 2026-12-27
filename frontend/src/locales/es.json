@@ -252,6 +252,27 @@
       "rateLimit": "Órdenes máximas por cuenta por 24 horas",
       "optionallyAppend": "Opcionalmente, añada {hostname} para la verificación TLS."
     },
+    "tokens": {
+      "heading": "Tokens de API",
+      "help": "Los scripts pueden usar un token de API para actuar como el usuario elegido. La gestión de tokens, usuarios, configuración, contraseñas y cuentas ACME, así como la importación y vinculación de CA, sigue requiriendo un inicio de sesión normal.",
+      "colUser": "Usuario",
+      "colExpires": "Caduca",
+      "colLastUsed": "Último uso",
+      "expired": "Caducado",
+      "neverUsed": "Nunca",
+      "noTokens": "No hay tokens de API",
+      "create": "Crear token de API",
+      "admin": "administrador",
+      "adminRequired": "Para crear o importar certificados se necesita un token de un administrador.",
+      "adminWarning": "Con este token cualquiera puede emitir y revocar certificados, descargar claves privadas y crear, revocar o eliminar CA. Guárdelo en un lugar seguro.",
+      "expiresHelp": "Válido hasta el final de este día, como máximo un año.",
+      "createdTitle": "Token de API creado",
+      "createdWarning": "Copie el token ahora, no se mostrará de nuevo.",
+      "copy": "Copiar",
+      "close": "Cerrar",
+      "deleteTitle": "Eliminar token de API",
+      "deleteConfirm": "¿Seguro que desea eliminar el token de API {name}? Los scripts que lo usan pierden el acceso de inmediato."
+    },
     "savedSuccessfully": "Configuración guardada correctamente"
   },
   "acme": {

@@ -252,6 +252,27 @@
       "rateLimit": "Nombre maximal de commandes par compte sur 24 heures",
       "optionallyAppend": "(ajoutez éventuellement {hostname} pour la vérification TLS)"
     },
+    "tokens": {
+      "heading": "Jetons d’API",
+      "help": "Les scripts peuvent utiliser un jeton d’API pour agir en tant que l’utilisateur choisi. La gestion des jetons, des utilisateurs, des paramètres, des mots de passe et des comptes ACME, ainsi que l’importation et la liaison d’AC, nécessite toujours une connexion normale.",
+      "colUser": "Utilisateur",
+      "colExpires": "Expire le",
+      "colLastUsed": "Dernière utilisation",
+      "expired": "Expiré",
+      "neverUsed": "Jamais",
+      "noTokens": "Aucun jeton d’API",
+      "create": "Créer un jeton d’API",
+      "admin": "administrateur",
+      "adminRequired": "La création ou l’importation de certificats nécessite le jeton d’un administrateur.",
+      "adminWarning": "Avec ce jeton, n’importe qui peut émettre et révoquer des certificats, télécharger des clés privées et créer, révoquer ou supprimer des AC. Conservez-le en lieu sûr.",
+      "expiresHelp": "Valable jusqu’à la fin de ce jour, un an au maximum.",
+      "createdTitle": "Jeton d’API créé",
+      "createdWarning": "Copiez le jeton maintenant, il ne sera plus affiché.",
+      "copy": "Copier",
+      "close": "Fermer",
+      "deleteTitle": "Supprimer le jeton d’API",
+      "deleteConfirm": "Voulez-vous vraiment supprimer le jeton d’API {name} ? Les scripts qui l’utilisent perdent immédiatement l’accès."
+    },
     "savedSuccessfully": "Paramètres enregistrés"
   },
   "acme": {

@@ -253,6 +253,27 @@
       "rateLimit": "Maximum orders per account per 24 hours",
       "optionallyAppend": "(optionally append {hostname} for TLS verification)"
     },
+    "tokens": {
+      "heading": "API Tokens",
+      "help": "Scripts can use an API token to act as the chosen user. Managing tokens, users, settings, passwords and ACME accounts, and importing or linking CAs, still needs a normal login.",
+      "colUser": "User",
+      "colExpires": "Expires",
+      "colLastUsed": "Last used",
+      "expired": "Expired",
+      "neverUsed": "Never",
+      "noTokens": "No API tokens",
+      "create": "Create API token",
+      "admin": "admin",
+      "adminRequired": "Creating or importing certificates requires a token of an admin.",
+      "adminWarning": "With this token anyone can issue and revoke certificates, download private keys and create, revoke or delete CAs. Keep it safe.",
+      "expiresHelp": "Valid until the end of this day, at most one year.",
+      "createdTitle": "API token created",
+      "createdWarning": "Copy the token now — it won't be shown again.",
+      "copy": "Copy",
+      "close": "Close",
+      "deleteTitle": "Delete API token",
+      "deleteConfirm": "Are you sure you want to delete the API token {name}? Scripts using it lose access immediately."
+    },
     "savedSuccessfully": "Settings saved successfully"
   },
   "acme": {

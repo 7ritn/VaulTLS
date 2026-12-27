@@ -98,6 +98,47 @@ impl OpenApiResponderInner for CertificatePassword {
     }
 }
 
+/// Listed API token. Deliberately has no field for the token or its hash.
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ApiToken {
+    pub id: i64,
+    pub name: String,
+    pub user_id: i64,
+    pub created_on: i64,
+    pub expires_on: i64,
+    pub last_used_on: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct CreateApiTokenRequest {
+    pub name: String,
+    pub user_id: i64,
+    pub expires_on: i64,
+}
+
+/// Does not implement Debug, so the token cannot end up in a log
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct CreateApiTokenResponse {
+    pub id: i64,
+    pub token: String,
+}
+
+pub(crate) struct CreatedApiToken(pub(crate) CreateApiTokenResponse);
+
+impl<'r> Responder<'r, 'static> for CreatedApiToken {
+    fn respond_to(self, req: &'r Request<'_>) -> rocket::response::Result<'static> {
+        let mut response = Json(self.0).respond_to(req)?;
+        response.set_raw_header("Cache-Control", "no-store");
+        Ok(response)
+    }
+}
+
+impl OpenApiResponderInner for CreatedApiToken {
+    fn responses(generator: &mut OpenApiGenerator) -> Result<Responses, OpenApiError> {
+        Json::<CreateApiTokenResponse>::responses(generator)
+    }
+}
+
 #[derive(Deserialize, Serialize, Debug)]
 pub struct DownloadResponse {
     pub content: Vec<u8>,
