@@ -18,6 +18,7 @@ use crate::constants::{API_PORT, DB_FILE_PATH, VAULTLS_VERSION};
 use crate::data::objects::AppState;
 use crate::db::VaulTLSDB;
 use crate::helper::get_secret;
+use crate::certs::common::publish_current_tls_ca;
 use crate::certs::crl::{renew_all_crls, watch_crls};
 use crate::migrations::migrate_ca_storage;
 use crate::notification::mail::Mailer;
@@ -102,7 +103,7 @@ pub async fn create_rocket() -> Rocket<Build> {
     if let Ok(email) = env::var("VAULTLS_ACCOUNT_EMAIL") && let Some(password) = get_secret("VAULTLS_ACCOUNT_PASSWORD") {
         info!("Setting password for user {} and exiting", email);
         let user = db.get_user_by_email(email.clone()).await.expect("Failed to find user");
-        let password_hash = Password::new_double_hash(&password).expect("Failed to hash password");
+        let password_hash = Password::new(&password).expect("Failed to hash password");
         db.set_user_password(user.id, password_hash).await.expect("Failed to set password");
         info!("Password for user {} successfully set. Exiting.", email);
         std::process::exit(0);
@@ -151,6 +152,7 @@ pub async fn create_rocket() -> Rocket<Build> {
     migrate_ca_storage().expect("Failed migrating CA storage paths");
 
     renew_all_crls(&db, &settings).await;
+    publish_current_tls_ca(&db).await;
 
     let rocket_secret = get_secret("VAULTLS_API_SECRET").expect("Failed to get VAULTLS_API_SECRET");
     trace!("Rocket secret: {}", rocket_secret);
@@ -161,7 +163,8 @@ pub async fn create_rocket() -> Rocket<Build> {
         db: db.clone(),
         settings,
         oidc: Arc::new(Mutex::new(oidc)),
-        mailer: mailer.clone()
+        mailer: mailer.clone(),
+        sessions: Default::default()
     };
 
     let crl_db = db.clone();
@@ -277,7 +280,8 @@ pub async fn create_test_rocket() -> Rocket<Build> {
         db,
         settings,
         oidc: Arc::new(Mutex::new(oidc)),
-        mailer: Arc::new(Mutex::new(mailer))
+        mailer: Arc::new(Mutex::new(mailer)),
+        sessions: Default::default()
     };
 
 
@@ -318,14 +322,23 @@ pub async fn create_test_rocket() -> Rocket<Build> {
                 get_users,
                 create_user,
                 delete_user,
-                update_user
+                update_user,
+                create_acme_account
             ],
         )
         .mount("/ocsp", certs::ocsp::routes())
+        .mount("/api/acme", acme::protocol_routes())
+        .attach(acme::NonceFairing)
 }
 
 #[cfg(feature = "test-mode")]
 pub async fn run_expiry_check_once(rocket: &Rocket<rocket::Orbit>) {
     let state = rocket.state::<AppState>().expect("AppState is managed");
     crate::notification::notifier::check_expiring_certs(&state.db, state.mailer.clone()).await;
+}
+
+#[cfg(feature = "test-mode")]
+pub async fn set_stored_password(rocket: &Rocket<rocket::Orbit>, email: &str, stored_password: String) {
+    let state = rocket.state::<AppState>().expect("AppState is managed");
+    state.db.set_stored_password(email.to_string(), stored_password).await.expect("Failed to set password");
 }

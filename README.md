@@ -102,8 +102,10 @@ If no user is found, a new one is created.
 Users can only see certificates created for them. Only admins can create new certificates.
 User certificates can be downloaded through the web interface.
 
-The current CA certificate to be integrated with your reverse proxy is available as a file at `/app/data/ca/ca.cert` 
+The current CA certificate to be integrated with your reverse proxy is available as a file at `/app/data/ca/ca-tls.cert` 
 and as download via the API endpoint `/api/certificates/ca/download`.
+If the current CA is an intermediate, both contain the intermediate followed by its root CA.
+With nginx, this requires `ssl_verify_depth 2;` (default 1).
 
 Further API documentation is available at the endpoint `/api`
 
@@ -242,6 +244,9 @@ need to add the following environmental variable: `VAULTLS_INSECURE=true`.
 To change any users password specify the corresponding user's email address with the `VAULTLS_ACCOUNT_EMAIL` env variable and the new
 password with `VAULTLS_ACCOUNT_PASSWORD`. During start up VaulTLS will check for these and if set, adjust the password and exit. You can not use
 these env variables during normal operation and they need to be removed after the password was changed.
+
+This can also be required for users who have not logged in with their password since before v0.8.0 or since it was set, as their password hash may be
+outdated. VaulTLS logs a warning for each affected user during start up.
 
 ### OIDC is not working
 If VaulTLS claims that OIDC is not configured, the most likely cause is that it couldn't discover the OIDC provider based on the `VAULTLS_OIDC_AUTH_URL` given. Make sure the VaulTLS container can access the OIDC provider. In general the base url to the auth provider should be enough. For Authentik the required URL path is `/application/o/<application slug>/`. If that doesn't work, directly specify the .well_known url.
