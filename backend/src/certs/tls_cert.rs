@@ -2,15 +2,15 @@ use std::{cmp, env};
 use std::net::IpAddr;
 use anyhow::anyhow;
 use anyhow::Result;
-use openssl::asn1::{Asn1Integer, Asn1Time};
+use openssl::asn1::{Asn1Integer, Asn1Object, Asn1OctetString, Asn1Time};
 use openssl::bn::BigNum;
 use openssl::hash::MessageDigest;
 use openssl::pkcs12::Pkcs12;
 use openssl::pkey::PKey;
 use openssl::stack::Stack;
-use openssl::x509::{X509, X509Builder, X509NameBuilder, X509Req};
+use openssl::x509::{X509, X509Builder, X509Extension, X509NameBuilder, X509Req};
 use openssl::x509::extension::{BasicConstraints as OpensslBasicConstraints, ExtendedKeyUsage as OpensslExtendedKeyUsage, SubjectAlternativeName as OpensslSubjectAlternativeName};
-use rcgen::{CertificateParams, DistinguishedName, DnType, Issuer, IsCa, KeyPair, KeyUsagePurpose, SerialNumber, SanType, BasicConstraints, CrlDistributionPoint};
+use rcgen::{CertificateParams, DistinguishedName, DnType, Issuer, IsCa, KeyPair, KeyUsagePurpose, SerialNumber, SanType, BasicConstraints, CrlDistributionPoint, CustomExtension};
 use rustls_pki_types::CertificateDer;
 use time::{OffsetDateTime, Duration};
 use openssl::nid::Nid;
@@ -19,6 +19,7 @@ use x509_parser::prelude::{parse_x509_pem, FromDer, X509Certificate};
 use crate::data::enums::{CertData, CertificateRenewMethod, CertificateType, DataFormat, KeyAlgorithm, TimespanUnit};
 use crate::data::enums::CertificateType::{TLSClient, TLSServer};
 use crate::certs::common::{Certificate, CA};
+use crate::certs::ocsp::{authority_info_access, OID_AUTHORITY_INFO_ACCESS};
 use crate::data::enums::CAType::TLS;
 use crate::data::objects::Name;
 
@@ -157,6 +158,7 @@ impl TLSCertificateBuilder {
         let parent_ca_id = self.ca.as_ref().map(|p| p.id.into());
         let cert = if let Some(parent) = self.ca {
             self.params.crl_distribution_points = crl_distribution_points(parent.id);
+            self.params.custom_extensions = authority_info_access_extension(parent.id)?;
             let parent_key_der = parent.key;
             let parent_cert_der = parent.cert;
             let parent_key_pair = KeyPair::try_from(parent_key_der)?;
@@ -207,6 +209,7 @@ impl TLSCertificateBuilder {
         self.params.is_ca = IsCa::ExplicitNoCa;
 
         self.params.crl_distribution_points = crl_distribution_points(ca.id);
+        self.params.custom_extensions = authority_info_access_extension(ca.id)?;
 
         let ca_key_pair = KeyPair::try_from(ca.key.clone())?;
         let ca_cert_der_obj = CertificateDer::from(ca.cert.clone());
@@ -309,6 +312,12 @@ pub fn issue_cert_from_csr(
 
     let authority_key_identifier = openssl::x509::extension::AuthorityKeyIdentifier::new().keyid(true).build(&x509.x509v3_context(Some(&ca_cert), None))?;
     x509.append_extension(authority_key_identifier)?;
+
+    if let Some(authority_info_access) = authority_info_access(ca.id)? {
+        let oid = Asn1Object::from_str("authorityInfoAccess")?;
+        let value = Asn1OctetString::new_from_bytes(&authority_info_access)?;
+        x509.append_extension(X509Extension::new_from_der(&oid, false, &value)?)?;
+    }
 
     let digest = match KeyAlgorithm::from_x509(&ca_cert) {
         Ok(KeyAlgorithm::EcdsaP384) => MessageDigest::sha384(),
@@ -436,6 +445,13 @@ fn crl_distribution_points(issuer_id: i64) -> Vec<CrlDistributionPoint> {
         }],
         Err(_) => Vec::new(),
     }
+}
+
+fn authority_info_access_extension(issuer_id: i64) -> Result<Vec<CustomExtension>> {
+    Ok(authority_info_access(issuer_id)?
+        .map(|value| CustomExtension::from_oid_content(OID_AUTHORITY_INFO_ACCESS, value))
+        .into_iter()
+        .collect())
 }
 
 pub fn parse_ca(cert_bytes: &[u8], key_bytes: &[u8], data_format: DataFormat, crl_number: i64) -> Result<CA> {
